@@ -18,6 +18,7 @@
 
 #include "CommonConstants/MathConstants.h"
 
+#include <boost/multiprecision/cpp_bin_float.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
@@ -76,16 +77,23 @@ BOOST_AUTO_TEST_CASE(ChiSquareQuantilesMatchKnownValues)
 namespace
 {
 
-// References in long double (64-bit mantissa, about 2000 times double's
-// precision): closed forms where they do not cancel, long series where they
-// do.
-using Long = long double;
+// On Apple Silicon long double has only double precision. Use a wider
+// reference there so rounding and cancellation do not dominate the error.
+using Long = std::conditional_t<(std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits), long double, boost::multiprecision::cpp_bin_float_quad>;
 
-Long sincReference(Long x) { return exactlyEqual(x, 0.L) ? 1.L : std::sin(x) / x; }
+using std::abs;
+using std::asin;
+using std::atan;
+using std::cos;
+using std::sin;
+using std::sqrt;
+
+// Closed forms where they do not cancel, long series where they do.
+Long sincReference(Long x) { return exactlyEqual(x, Long{0}) ? 1.L : sin(x) / x; }
 
 Long dSincReference(Long x)
 {
-  if (std::abs(x) < 0.25L) {
+  if (abs(x) < 0.25L) {
     // -x/3 sum_n (-x^2)^n / prod 2k (2k + 3)
     Long term = 1.L;
     Long sum = 1.L;
@@ -95,7 +103,7 @@ Long dSincReference(Long x)
     }
     return -(x / 3.L) * sum;
   }
-  return (std::cos(x) - (std::sin(x) / x)) / x;
+  return (cos(x) - (sin(x) / x)) / x;
 }
 
 Long versineReference(Long x)
@@ -107,14 +115,14 @@ Long versineReference(Long x)
 Long dVersineReference(Long x)
 {
   const Long h = sincReference(x / 2.L);
-  return h * (std::cos(x / 2.L) - (0.5L * h));
+  return h * (cos(x / 2.L) - (0.5L * h));
 }
 
-Long asinOverArgumentReference(Long x) { return exactlyEqual(x, 0.L) ? 1.L : std::asin(x) / x; }
+Long asinOverArgumentReference(Long x) { return exactlyEqual(x, Long{0}) ? 1.L : asin(x) / x; }
 
 Long dAsinOverArgumentReference(Long x)
 {
-  if (std::abs(x) < 0.25L) {
+  if (abs(x) < 0.25L) {
     // sum_n 2n a_n x^{2n-1}, a_n = C(2n, n) / (4^n (2n + 1))
     Long a = 1.L;
     Long sum = 0.L;
@@ -126,10 +134,10 @@ Long dAsinOverArgumentReference(Long x)
     }
     return sum;
   }
-  return ((x / std::sqrt((1.L - x) * (1.L + x))) - std::asin(x)) / (x * x);
+  return ((x / sqrt((1.L - x) * (1.L + x))) - asin(x)) / (x * x);
 }
 
-Long atanOverArgumentReference(Long x) { return exactlyEqual(x, 0.L) ? 1.L : std::atan(x) / x; }
+Long atanOverArgumentReference(Long x) { return exactlyEqual(x, Long{0}) ? 1.L : atan(x) / x; }
 
 // The arguments: log-spaced from 1e-30 to the end, both signs, and a
 // thousand around dSinc's switch.
@@ -159,10 +167,10 @@ double worstError(const std::vector<T>& xs, F f, R reference)
   double worst = 0.;
   for (const T x : xs) {
     const Long truth = reference(static_cast<Long>(x));
-    if (exactlyEqual(truth, 0.L)) {
+    if (exactlyEqual(truth, Long{0})) {
       continue;
     }
-    const double error = static_cast<double>(std::abs((static_cast<Long>(f(x)) - truth) / truth)) / static_cast<double>(std::numeric_limits<T>::epsilon());
+    const double error = static_cast<double>(abs((static_cast<Long>(f(x)) - truth) / truth)) / static_cast<double>(std::numeric_limits<T>::epsilon());
     worst = std::max(worst, error);
   }
   return worst;

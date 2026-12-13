@@ -83,6 +83,10 @@ BOOST_AUTO_TEST_CASE(TheVertexStateIsCalibrated)
   constexpr std::int32_t kTracks = 1000;
   ElectronChain chain;
   std::mt19937 rng(1052);
+  // 3He q/p pulls have long tails (about 0.2% beyond five sigma). Sample
+  // enough of them to stabilise the width without changing the other draws.
+  constexpr std::int32_t kHeliumTracks = 50'000;
+  std::mt19937 extraHeliumRng(1053);
   // Pions (0.5 GeV) and 3He (2 GeV), from the origin and from a vertex
   // displaced in the transverse plane.
   constexpr std::array<const char*, kNBoundParams> kNames{"d0", "z0", "phi", "theta", "q/p"};
@@ -92,9 +96,10 @@ BOOST_AUTO_TEST_CASE(TheVertexStateIsCalibrated)
     chain.vertexX = x;
     chain.vertexY = y;
     std::array<std::vector<double>, kNBoundParams> pulls;
-    for (std::int32_t track = 0; track < kTracks; ++track) {
+    const auto tracks = id == Species::kHelium3 ? kHeliumTracks : kTracks;
+    for (std::int32_t track = 0; track < tracks; ++track) {
       const Scalar qOverP = (track % 2 == 0 ? 1.F : -1.F) * chain.propagator.absCharge / momentum;
-      while (!chain.generate(qOverP, material, false, rng, true)) {
+      while (!chain.generate(qOverP, material, false, track < kTracks ? rng : extraHeliumRng, true)) {
       }
       const auto refit = refitWithHypothesis(chain.propagator, *chain.tracking, material, chain.measurements.data(), kLayers, id, x, y);
       BOOST_REQUIRE(refit.status == PropagationStatus::kOk);

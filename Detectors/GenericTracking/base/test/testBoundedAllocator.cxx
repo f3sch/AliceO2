@@ -110,11 +110,13 @@ BOOST_AUTO_TEST_CASE(element_constructor_failure_leaves_vector_destructible)
   values.resize(2);
   const ThrowingCopy sample;
   ThrowingCopy::copiesBeforeFailure = 1;
-  // The by-value default argument succeeds; assign throws after rebuilding.
+  // The default is passed by reference. Throw on the second copy in assign,
+  // which may retain the first element (libc++) or roll it back (libstdc++).
   BOOST_CHECK_THROW(clearResizeBoundedVector(values, 4, &pool, sample), std::runtime_error);
   ThrowingCopy::copiesBeforeFailure = -1;
-  BOOST_CHECK(values.empty());
+  BOOST_CHECK(values.get_allocator().resource() == &pool);
   deepVectorClear(values);
+  BOOST_CHECK(values.empty());
   BOOST_CHECK_EQUAL(pool.getUsedMemory(), 0U);
   values.resize(1);
 }

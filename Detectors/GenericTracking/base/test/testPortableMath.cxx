@@ -10,16 +10,15 @@
 // or submit itself to any jurisdiction.
 
 /// \file testPortableMath.cxx
-/// \brief The deterministic build's sin, cos, atan, atan2, asin and log
-///        (PortableMath.h) against long double: fdlibm's accuracy, and the
-///        special values. That they give the device the same bits is
-///        testDeviceRuntime.cxx's.
+/// \brief Check PortableMath.h against higher-precision references and
+///        test special values. testDeviceRuntime.cxx checks device agreement.
 
 #define BOOST_TEST_DYN_LINK
 #define BOOST_TEST_MODULE Test GTRK PortableMath
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Base/PortableMath.h"
 
+#include <boost/multiprecision/cpp_bin_float.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include <bit>
@@ -27,6 +26,7 @@
 #include <cstdint>
 #include <limits>
 #include <random>
+#include <type_traits>
 #include <vector>
 
 namespace portable = o2::gtrk::portable;
@@ -35,11 +35,32 @@ using o2::gtrk::sameBits;
 namespace
 {
 
-/// |value - exact| in units of the last place of \a value.
-double ulpError(double value, long double exact)
+using std::abs;
+using std::asin;
+using std::atan;
+using std::atan2;
+using std::cos;
+using std::exp;
+using std::log;
+using std::sin;
+
+/// Error in units of the last place of \a value.
+template <typename F, typename... Args>
+double ulpError(double value, F reference, Args... args)
 {
+  // On Apple Silicon long double is just double. Resolve disagreements
+  // with libm at higher precision: adjacent doubles can be less than one
+  // ulp from the true value. Avoid millions of software calls for matches.
+  constexpr bool kWide = std::numeric_limits<long double>::digits > std::numeric_limits<double>::digits;
+  if constexpr (!kWide) {
+    if (sameBits(value, reference(args...))) {
+      return 0.;
+    }
+  }
+  using Long = std::conditional_t<kWide, long double, boost::multiprecision::cpp_bin_float_quad>;
+  const Long exact = reference(static_cast<Long>(args)...);
   const double ulp = std::nextafter(std::abs(value), std::numeric_limits<double>::infinity()) - std::abs(value);
-  return static_cast<double>(std::abs(static_cast<long double>(value) - exact) / static_cast<long double>(ulp));
+  return static_cast<double>(abs(static_cast<Long>(value) - exact) / static_cast<Long>(ulp));
 }
 
 std::vector<double> uniform(double low, double high, std::size_t count, std::uint64_t seed)
@@ -86,8 +107,8 @@ BOOST_AUTO_TEST_CASE(SinAndCosWithinAnUlp)
   double worstSin = 0.;
   double worstCos = 0.;
   for (const double x : values) {
-    worstSin = std::max(worstSin, ulpError(portable::sin(x), std::sin(static_cast<long double>(x))));
-    worstCos = std::max(worstCos, ulpError(portable::cos(x), std::cos(static_cast<long double>(x))));
+    worstSin = std::max(worstSin, ulpError(portable::sin(x), [](auto t) { return sin(t); }, x));
+    worstCos = std::max(worstCos, ulpError(portable::cos(x), [](auto t) { return cos(t); }, x));
   }
   BOOST_TEST_MESSAGE("sin " << worstSin << " ulp, cos " << worstCos << " ulp");
   BOOST_TEST(worstSin < 1.);
@@ -101,15 +122,15 @@ BOOST_AUTO_TEST_CASE(AtanAndAsinWithinAnUlp)
   values.insert(values.end(), wide.begin(), wide.end());
   double worstAtan = 0.;
   for (const double x : values) {
-    worstAtan = std::max(worstAtan, ulpError(portable::atan(x), std::atan(static_cast<long double>(x))));
+    worstAtan = std::max(worstAtan, ulpError(portable::atan(x), [](auto t) { return atan(t); }, x));
   }
   double worstAsin = 0.;
   for (const double x : uniform(-1., 1., 1'000'000U, 5U)) {
-    worstAsin = std::max(worstAsin, ulpError(portable::asin(x), std::asin(static_cast<long double>(x))));
+    worstAsin = std::max(worstAsin, ulpError(portable::asin(x), [](auto t) { return asin(t); }, x));
   }
   for (const double x : {0.49999999999999994, 0.5, 0.97499999999999998, 0.975, 0.99999999999999989}) {
-    worstAsin = std::max(worstAsin, ulpError(portable::asin(x), std::asin(static_cast<long double>(x))));
-    worstAsin = std::max(worstAsin, ulpError(portable::asin(-x), std::asin(static_cast<long double>(-x))));
+    worstAsin = std::max(worstAsin, ulpError(portable::asin(x), [](auto t) { return asin(t); }, x));
+    worstAsin = std::max(worstAsin, ulpError(portable::asin(-x), [](auto t) { return asin(t); }, -x));
   }
   BOOST_TEST_MESSAGE("atan " << worstAtan << " ulp, asin " << worstAsin << " ulp");
   BOOST_TEST(worstAtan < 1.);
@@ -122,13 +143,13 @@ BOOST_AUTO_TEST_CASE(Atan2WithinTwoUlpInEveryQuadrant)
   const auto xs = uniform(-3., 3., 1'000'000U, 7U);
   double worst = 0.;
   for (std::size_t i = 0; i < ys.size(); ++i) {
-    worst = std::max(worst, ulpError(portable::atan2(ys[i], xs[i]), std::atan2(static_cast<long double>(ys[i]), static_cast<long double>(xs[i]))));
+    worst = std::max(worst, ulpError(portable::atan2(ys[i], xs[i]), [](auto y, auto x) { return atan2(y, x); }, ys[i], xs[i]));
   }
   // The propagator's turn: sine and cosine of up to about 100 degrees.
   const auto sines = uniform(-1., 1., 1'000'000U, 8U);
   const auto cosines = uniform(-0.2, 1., 1'000'000U, 9U);
   for (std::size_t i = 0; i < sines.size(); ++i) {
-    worst = std::max(worst, ulpError(portable::atan2(sines[i], cosines[i]), std::atan2(static_cast<long double>(sines[i]), static_cast<long double>(cosines[i]))));
+    worst = std::max(worst, ulpError(portable::atan2(sines[i], cosines[i]), [](auto y, auto x) { return atan2(y, x); }, sines[i], cosines[i]));
   }
   BOOST_TEST_MESSAGE("atan2 " << worst << " ulp");
   BOOST_TEST(worst < 2.);
@@ -147,7 +168,7 @@ BOOST_AUTO_TEST_CASE(LogWithinAnUlp)
   double worst = 0.;
   for (const double x : values) {
     if (x > 0.) {
-      worst = std::max(worst, ulpError(portable::log(x), std::log(static_cast<long double>(x))));
+      worst = std::max(worst, ulpError(portable::log(x), [](auto t) { return log(t); }, x));
     }
   }
   BOOST_TEST_MESSAGE("log " << worst << " ulp");
@@ -164,7 +185,7 @@ BOOST_AUTO_TEST_CASE(ExpWithinAnUlp)
   values.insert(values.end(), tiny.begin(), tiny.end());
   double worst = 0.;
   for (const double x : values) {
-    worst = std::max(worst, ulpError(portable::exp(x), std::exp(static_cast<long double>(x))));
+    worst = std::max(worst, ulpError(portable::exp(x), [](auto t) { return exp(t); }, x));
   }
   BOOST_TEST_MESSAGE("exp " << worst << " ulp");
   BOOST_TEST(worst < 1.);
