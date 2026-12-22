@@ -163,6 +163,8 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   std::string trace;
   std::string json;
   std::string tracksOut;
+  std::string trackletsOut;              ///< --tracklets-out: one iteration's tracklets of the last run
+  std::uint32_t trackletsIteration = 0U; ///< --tracklets-iteration: the iteration --tracklets-out writes
   std::string fitResults;
   std::string clonesOut;          ///< --clones-out
   std::string legsOut;            ///< --legs-out
@@ -2286,8 +2288,8 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     throw std::runtime_error("--dram: the memory controllers' counters (amd_umc) cannot be opened");
   }
   if (device) {
-    if (options.funnel || options.digestStages || !options.fitInputs.empty() || !options.trace.empty()) {
-      throw std::runtime_error("--funnel, --digest-stages, --fit-inputs and --trace observe the host tracker: not with a GPU backend");
+    if (options.funnel || options.digestStages || !options.fitInputs.empty() || !options.trace.empty() || !options.trackletsOut.empty()) {
+      throw std::runtime_error("--funnel, --digest-stages, --fit-inputs, --tracklets-out and --trace observe the host tracker: not with a GPU backend");
     }
   } else if (options.hostReference) {
     throw std::runtime_error("--host-reference compares a GPU backend's tracks with the host's: it needs --backend cuda or hip");
@@ -2296,6 +2298,21 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   // tracker's own.
   study::FitInputs fitInputs;
   bool captureFits = false;
+  // --tracklets-out: the last run's tracklets of one iteration, each as its
+  // source and target rows and its link, three 32-bit words; beside them
+  // (<path>.triplets) the triplets the slice kept, each as its first and
+  // second tracklet, numbered over the iteration's slices.
+  std::ofstream trackletsFile;
+  std::ofstream tripletsFile;
+  if (!options.trackletsOut.empty()) {
+    trackletsFile.open(options.trackletsOut, std::ios::binary);
+    tripletsFile.open(options.trackletsOut + ".triplets", std::ios::binary);
+    if (!trackletsFile || !tripletsFile) {
+      throw std::runtime_error("--tracklets-out: cannot write " + options.trackletsOut + " and its .triplets");
+    }
+  }
+  bool captureTracklets = false;
+  std::uint64_t trackletsWritten = 0U;
   // --funnel: the last run's stage funnel of the findable.
   if (options.funnel && !truth) {
     throw std::runtime_error("--funnel needs the MC truth");
@@ -2342,10 +2359,23 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   if (options.verticesOnly && (!truth || device || !param.seedingVertexer)) {
     throw std::runtime_error("--seeding-vertices-only needs the MC truth, the host and GTRKReco<DET>.seedingVertexer");
   }
-  if (options.digestStages || !options.fitInputs.empty() || options.funnel) {
+  if (options.digestStages || !options.fitInputs.empty() || options.funnel || !options.trackletsOut.empty()) {
     tracker.setSliceObserver([&](const Controller& observed, const Controller::SliceObservation& slice) {
       if (options.digestStages) {
         printStageDigests<Det>(slice);
+      }
+      if (captureTracklets && slice.iteration == options.trackletsIteration) {
+        const auto tracklets = slice.result->tracklets->view();
+        for (std::uint32_t tracklet = 0; tracklet < slice.result->tracklets->size(); ++tracklet) {
+          const std::array<std::uint32_t, 3> words{tracklets.source[tracklet], tracklets.target[tracklet], tracklets.link[tracklet]};
+          trackletsFile.write(reinterpret_cast<const char*>(words.data()), sizeof(words));
+        }
+        const auto triplets = slice.result->triplets->view();
+        for (std::uint32_t triplet = 0; triplet < slice.result->triplets->size(); ++triplet) {
+          const std::array<std::uint32_t, 2> words{static_cast<std::uint32_t>(trackletsWritten + triplets.first[triplet]), static_cast<std::uint32_t>(trackletsWritten + triplets.second[triplet])};
+          tripletsFile.write(reinterpret_cast<const char*>(words.data()), sizeof(words));
+        }
+        trackletsWritten += slice.result->tracklets->size();
       }
       if (captureFits) {
         collectFitInputs<Det>(slice, observed.iteration(slice.iteration), fitInputs);
@@ -2639,6 +2669,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     trace.clear();
     tracker.setTrace(!options.trace.empty() && last ? &trace : nullptr);
     captureFits = !options.fitInputs.empty() && last;
+    captureTracklets = !options.trackletsOut.empty() && last;
     funnel.reset();
     vertexStudy.reset();
     if (options.vertexStudy && last) {
@@ -3070,6 +3101,9 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     // The timeframe's memory back to the pool: the next
     // run pays first touch again, as a real run's timeframes do.
     tracker.endTimeframe();
+  }
+  if (!options.trackletsOut.empty()) {
+    std::cout << std::format("{} tracklets of iteration {} written to {}\n", trackletsWritten, options.trackletsIteration, options.trackletsOut);
   }
   if (!options.fitInputs.empty()) {
     study::writeFitInputs(options.fitInputs, fitInputs);

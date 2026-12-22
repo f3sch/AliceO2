@@ -223,6 +223,8 @@ static std::int32_t run(std::int32_t argc, char** argv)
     ("json", bpo::value(&options.json)->default_value(""), "append one JSON line per run here")                                                                                     //
     ("fit-results", bpo::value(&options.fitResults)->default_value(""), "write the last run's fit parameters, covariance, cluster identities and MC labels as CSV, outside timing") //
     ("tracks-out", bpo::value(&options.tracksOut)->default_value(""), "write the last run's tracks here, one line each: iteration, clusters, chi2")                                 //
+    ("tracklets-out", bpo::value(&options.trackletsOut)->default_value(""), "write the last run's tracklets of --tracklets-iteration here: source row, target row, link, 32 bits each; its kept triplets in <path>.triplets: first and second tracklet") //
+    ("tracklets-iteration", bpo::value(&options.trackletsIteration)->default_value(0U), "the iteration --tracklets-out writes")                                                     //
     ("follow-steps", bpo::value(&options.followSteps)->default_value(""),
      "write the follow's steps on correct roads against the truth here, replayed after each iteration") //
     ("fakes-out", bpo::value(&options.fakesOut)->default_value(""),
