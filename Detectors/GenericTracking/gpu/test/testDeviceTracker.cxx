@@ -72,6 +72,9 @@ constexpr double kDurationNS = 1100.;
 /// The layers from which the soft tracks get twins (`hits`).
 constexpr LayerID kFirstTwinLayer = 5;
 
+/// Far above every track's pT: an iteration down to it finds none.
+constexpr double kNoTrackPtGeV = 100.;
+
 /// With \a twins, a second hit 5 um beside each soft track's on the layers
 /// from `kFirstTwinLayer` out but the outermost, on the same sensor and at the
 /// same time: two rows for the follow to choose between (its lookahead), where
@@ -171,6 +174,7 @@ struct Totals {
   std::uint32_t rounds = 0U;
   std::uint32_t extended = 0U;     ///< tracks the follow added clusters to, on the device
   std::uint32_t maskedSlices = 0U; ///< slices that read a used mask with exclusive rows
+  std::uint32_t recordless = 0U;   ///< iterations without a record
   bool missed = false;
 };
 
@@ -188,9 +192,12 @@ struct Options {
   /// More than the fixture's, whose tracklets on no path of so many layers go;
   /// 0 the fixture's.
   std::int32_t minClusters = 0;
+  /// Between the two iterations one that finds no record (`kNoTrackPtGeV`),
+  /// at whose end the first's tracks are followed again (`followEarlier`).
+  bool emptyIteration = false;
 };
 
-std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma" : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : ""); }
+std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma" : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : ""); }
 
 std::unique_ptr<Host> makeHost(const Options& options)
 {
@@ -205,6 +212,12 @@ std::unique_ptr<Host> makeHost(const Options& options)
   settings.back().kinkSigma = options.kinkSigma;
   if (options.kinkSigma > 1.) {
     settings.back().layerMask = (std::uint64_t{1} << kFirstTwinLayer) - 1U;
+  }
+  if (options.emptyIteration) {
+    settings.back().followEarlier = true;
+    auto empty = settings.front();
+    empty.windows.minPtGeV = kNoTrackPtGeV;
+    settings.insert(settings.end() - 1, empty);
   }
   auto tracker = std::make_unique<Host>(settings, Fixture::kBeamConstraint, trackingGeometry().material(), std::make_shared<BoundedMemoryResource>(), 2U, 2);
   tracker->setTrackModel(trackingGeometry(), Propagator{});
@@ -373,6 +386,7 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
       BOOST_TEST(sameTracks(hostTracks, iteration.tracks->size() - iteration.trackOffset, std::as_const(onDevice.tracks).view(), onDevice.tracks.size()));
     }
     totals.gathered += onDevice.records.size();
+    totals.recordless += onDevice.records.size() == 0U ? 1U : 0U;
     totals.tracks += onDevice.tracks.size();
     totals.rounds += report.rounds;
     totals.extended += static_cast<std::uint32_t>(std::ranges::count_if(onDevice.proposals, [](const auto& proposal) { return proposal.outwardCount + proposal.inwardCount != 0U; }));
@@ -442,6 +456,7 @@ std::vector<Options> configurations()
     result.push_back({.source = source, .width = 13, .kinkSigma = 5.});
     result.push_back({.source = source, .width = 13, .minClusters = 6});
     result.push_back({.source = source, .width = 1000, .minClusters = 8});
+    result.push_back({.source = source, .width = 13, .emptyIteration = true});
   }
   return result;
 }
@@ -471,6 +486,7 @@ BOOST_AUTO_TEST_CASE(EverySliceAndIterationMatchesTheHostTracker)
       if (options.minClusters != 0) {
         BOOST_TEST(totals.made > totals.tracklets);
       }
+      BOOST_TEST(totals.recordless == (options.emptyIteration ? 1U : 0U));
       BOOST_TEST_MESSAGE(device->backend() << " " << describe(options) << ": " << totals.slices << " slices, " << totals.tracklets << " tracklets, " << totals.triplets << " triplets, " << totals.neighbours << " neighbours, " << totals.roads << " roads, " << totals.records << " records, " << totals.rounds << " rounds, " << totals.tracks << " tracks, " << totals.extended << " extended");
     }
   }

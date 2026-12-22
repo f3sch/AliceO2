@@ -68,7 +68,7 @@ struct Selected {
   Index rounds = 0U;
   Index tracks = 0U; ///< entries of `selected`
   std::uint32_t readbacks = 0U;
-  DeviceSpan<Index> slots; ///< the rounds' `slotAll`, one per row, for the extension's bids to reuse
+  DeviceSpan<Index> slots; ///< the rounds' `slotAll`, one per row, for the follow's bids to reuse; it clears them first
 };
 
 /// GlobalSelection::select over \a records (\a recordCount of them) into \a
@@ -81,7 +81,9 @@ template <std::size_t K, typename RecordView>
   result = {};
   algorithms::detail::requireItems(recordCount);
   if (recordCount == 0U) {
-    if (!result.ranked.allocate(arena, 0U) || !result.selected.allocate(arena, 0U)) {
+    // No rounds, but the next iteration may follow the earlier tracks again,
+    // and that follow bids in the slots.
+    if (!result.ranked.allocate(arena, 0U) || !result.selected.allocate(arena, 0U) || !result.slots.allocate(arena, rows)) {
       return StageStatus::kOutOfMemory;
     }
     return StageStatus::kComplete;
