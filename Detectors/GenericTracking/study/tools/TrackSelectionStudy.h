@@ -75,6 +75,21 @@ void appendCandidate(std::string& text, std::uint32_t iteration, std::uint32_t s
   }
 }
 
+/// Every particle the rows of \a truth carry into `<prefix>-particles.csv`.
+inline void writeRowParticles(const std::string& prefix, const TrackingTruth& truth, const ComparisonSettings& settings)
+{
+  auto particles = openOutput(prefix + "-particles.csv");
+  particles << "particle,pt,eta,pdg,motherPdg,origin,layers,chain,findable\n";
+  for (const auto& [id, own] : particleLayers(truth.rows, settings)) {
+    const auto found = truth.particles.find(id);
+    if (found == truth.particles.end()) {
+      continue;
+    }
+    const auto& particle = found->second;
+    particles << std::format("{},{:.6g},{:.6g},{},{},{},{},{},{:d}\n", id, particle.pt, particle.eta, particle.pdg, particle.motherPdg, static_cast<std::int32_t>(particle.origin), own.layers, own.chain, isFindable(particle.pt, own, settings));
+  }
+}
+
 template <DetectorLayout Det>
 class TrackSelectionStudy
 {
@@ -140,16 +155,7 @@ class TrackSelectionStudy
     mRecords.close();
     mRecords = openOutput(mPrefix + "-records.csv");
     mRecords << kCandidateColumns << ",rowSpans,columnSpans,alongLoc0,alongLoc1,good,majority,carried\n";
-    auto particles = openOutput(mPrefix + "-particles.csv");
-    particles << "particle,pt,eta,pdg,motherPdg,origin,layers,chain,findable\n";
-    for (const auto& [id, own] : particleLayers(mTruth->rows, mSettings)) {
-      const auto found = mTruth->particles.find(id);
-      if (found == mTruth->particles.end()) {
-        continue;
-      }
-      const auto& particle = found->second;
-      particles << std::format("{},{:.6g},{:.6g},{},{},{},{},{},{:d}\n", id, particle.pt, particle.eta, particle.pdg, particle.motherPdg, static_cast<std::int32_t>(particle.origin), own.layers, own.chain, isFindable(particle.pt, own, mSettings));
-    }
+    writeRowParticles(mPrefix, *mTruth, mSettings);
   }
 
   std::string mPrefix;

@@ -120,6 +120,12 @@ struct FollowLaunch {
   }
 
   void clearBids(std::uint32_t* bids, std::uint32_t rows) const { runtime.fill(bids, 0U, std::size_t{rows} * sizeof(std::uint32_t), stream); }
+
+  /// A study's record is the host's only: no kernel here.
+  template <typename Record>
+  void record(std::uint32_t /*count*/, const Record& /*record*/) const
+  {
+  }
 };
 
 } // namespace tracker_detail

@@ -24,6 +24,7 @@
 #include "GenericTracking/Tracking/Definitions.h"
 #include "GenericTracking/Tracking/ElementFunctors.h"
 #include "GenericTracking/Tracking/Follow.h"
+#include "GenericTracking/Tracking/FollowedTrackInputs.h"
 #include "GenericTracking/Tracking/GridSizing.h"
 #include "GenericTracking/Tracking/InactiveMatch.h"
 #include "GenericTracking/Tracking/InactiveRows.h"
@@ -557,6 +558,15 @@ class Tracker
     /// record, in its order), for a replay of the dropped tracks' follow;
     /// empty without.
     std::span<const typename Follow<Det>::Proposal> selectedProposals;
+    /// With the follow and `observeFollowedInputs`, the inputs
+    /// (`FollowedTrackInput`) of each selected record's track, before the cut
+    /// after the follow, and the model's scores, empty without one; 0 for a
+    /// track whose refit failed.
+    std::span<const float> followedInputs;
+    std::span<const float> followedScores;
+    /// With `observeTrimVersions`, what the trim could leave of every track
+    /// this iteration followed (`follow::TrimVersion`); empty else.
+    std::span<const std::vector<follow::TrimVersion<Det>>> trimVersions;
     /// The looper tag's edges this iteration: which later pieces it took and
     /// the pieces before them.
     std::span<const typename LooperTag<Det>::Edge> looperEdges;
@@ -572,6 +582,25 @@ class Tracker
   /// The model that scores each selection's records from the next run on
   /// (`scoreRecords`); null, the selection takes them in the quality order.
   void setTrackSelectionModel(std::shared_ptr<const TrackSelectionModel> model) { mTrackSelectionModel = std::move(model); }
+
+  /// The model that scores each iteration's tracks after the follow
+  /// (`FollowedTrackInput`): a track is kept from the score \a cut on, its
+  /// iteration's length after the follow and pT floors not read. Null, these
+  /// decide.
+  void setFollowedTrackModel(std::shared_ptr<const TrackSelectionModel> model, float cut)
+  {
+    mFollowedTrackModel = std::move(model);
+    mFollowedTrackCut = cut;
+  }
+  /// Fill the inputs of every track after the follow for the iteration
+  /// observer (`IterationObservation::followedInputs`), without a model too.
+  void observeFollowedInputs(bool enabled) { mObserveFollowedInputs = enabled; }
+  /// Record every version of each track the follow's trim could leave
+  /// (`IterationObservation::trimVersions`).
+  void observeTrimVersions(bool enabled) { mObserveTrimVersions = enabled; }
+  /// Let the follow's trim drop end rows whatever length and pT floor the
+  /// iteration asks for after the follow.
+  void setUnrestrictedTrim(bool enabled) { mUnrestrictedTrim = enabled; }
 
   /// The source map of the last slice: its halo rows.
   [[nodiscard]] const Scratch::Sources& sources() const { return mScratch.sources(); }
@@ -874,7 +903,13 @@ class Tracker
         }
         {
           const profile::Zone zone{Phase::kFollow};
-          summary.status = runFollow(mFollow, mIterations[iteration], frame, plan, trackOffset, false, summary.tracksFollowed, summary.clustersFollowedOutward, summary.clustersFollowedInward);
+          auto parameters = mIterations[iteration];
+          if (mUnrestrictedTrim) {
+            parameters.minClustersAfterFollow = 0U;
+            std::ranges::fill(parameters.minPtByClusters, 0.F);
+          }
+          mTrimVersions.resize(mObserveTrimVersions ? mRefit.size() - trackOffset : 0U);
+          summary.status = runFollow(mFollow, parameters, frame, plan, trackOffset, false, summary.tracksFollowed, summary.clustersFollowedOutward, summary.clustersFollowedInward);
         }
         followed = summary.status == StageStatus::kComplete;
         if (started && followed) {
@@ -887,7 +922,13 @@ class Tracker
         }
       }
     }
-    if ((summary.refitFailures != 0U || dropsAfterFollow(mIterations[iteration])) && summary.status == StageStatus::kComplete) {
+    mFollowedInputs.clear();
+    mFollowedScores.clear();
+    if (followed && (mFollowedTrackModel || mObserveFollowedInputs)) {
+      const profile::Zone zone{Phase::kLengthCut};
+      scoreFollowed(frame, trackOffset);
+    }
+    if ((summary.refitFailures != 0U || dropsAfterFollow(mIterations[iteration]) || !mFollowedScores.empty()) && summary.status == StageStatus::kComplete) {
       const profile::Zone zone{Phase::kLengthCut};
       summary.status = guardOutOfMemory([&] {
         summary.tracksDropped = dropTracks(mIterations[iteration], trackOffset, followed, started) - summary.refitFailures;
@@ -956,6 +997,9 @@ class Tracker
                                   .followEndState = started && followed ? std::span<const BoundTrackState>{mFollowEndState} : std::span<const BoundTrackState>{},
                                   .followEndStatus = started && followed ? std::span<const PropagationStatus>{mFollowEndStatus} : std::span<const PropagationStatus>{},
                                   .selectedProposals = started && followed ? std::span<const typename Follow<Det>::Proposal>{mSelectedProposals} : std::span<const typename Follow<Det>::Proposal>{},
+                                  .followedInputs = mFollowedInputs,
+                                  .followedScores = mFollowedScores,
+                                  .trimVersions = followed ? std::span<const std::vector<follow::TrimVersion<Det>>>{mTrimVersions} : std::span<const std::vector<follow::TrimVersion<Det>>>{},
                                   .looperEdges = mLooperTag.edges(),
                                 });
     }
@@ -970,7 +1014,7 @@ class Tracker
     if (mOccupancyOffsets.empty()) {
       throw std::logic_error("the follow needs the track model set before the timeframe began (setTrackModel, beginTimeframe)");
     }
-    const auto status = follow.run(fitForEach(), parameters, frame, *mGeometry, mPropagator, mRefit.tracks(), trackOffset, parameters.sharedInnermost == 0U, earlier, mUsed, plan.layerMaxWidthPS, mSensorCells.view(), occupancy());
+    const auto status = follow.run(fitForEach(), parameters, frame, *mGeometry, mPropagator, mRefit.tracks(), trackOffset, parameters.sharedInnermost == 0U, earlier, mUsed, plan.layerMaxWidthPS, mSensorCells.view(), occupancy(), !earlier && mObserveTrimVersions ? mTrimVersions.data() : nullptr);
     if (status != StageStatus::kComplete) {
       return status;
     }
@@ -1016,7 +1060,12 @@ class Tracker
     // The kept tracks, as offsets from trackOffset, in order (the serial
     // loop's result, in parallel).
     const KeptAfterFollow<Det> keep{.parameters = &parameters, .count = view.count + trackOffset, .state = view.state + trackOffset, .status = view.status + trackOffset};
-    host_algorithms::compactIndices(forEach, count, chunk, keep, mKeptTracks);
+    if (mFollowedScores.empty()) {
+      host_algorithms::compactIndices(forEach, count, chunk, keep, mKeptTracks);
+    } else {
+      const auto scored = [&](std::uint32_t at) { return keep.status[at] == PropagationStatus::kOk && mFollowedScores[at] >= mFollowedTrackCut; };
+      host_algorithms::compactIndices(forEach, count, chunk, scored, mKeptTracks);
+    }
     const auto kept = static_cast<Index>(mKeptTracks.size());
     // Their rows as they are now; two kept tracks sharing a row write the same value.
     forEachIn(spreadChunk(kept))(kept, [&](Index at) {
@@ -1030,6 +1079,37 @@ class Tracker
     keepTracks(trackOffset, followed, started);
     copyInParallel(std::span<const std::uint8_t>{mUsedBeforeTrackSelection}, std::span<std::uint8_t>{mUsed});
     return dropped;
+  }
+
+  /// The inputs of the tracks from \a trackOffset on after the follow, and
+  /// with a model their scores.
+  void scoreFollowed(const Frame& frame, std::uint32_t trackOffset)
+  {
+    const auto view = std::as_const(mRefit.tracks()).view();
+    const auto count = static_cast<Index>(mRefit.size() - trackOffset);
+    constexpr std::uint32_t kInputs = kNFollowedTrackInputs<Det>;
+    if (mObserveFollowedInputs) {
+      mFollowedInputs.resize(std::size_t{count} * kInputs);
+    }
+    if (mFollowedTrackModel) {
+      mFollowedScores.resize(count);
+    }
+    forEachIn(1U)((count + kScoreBatch - 1U) / kScoreBatch, [&](Index task) {
+      const Index first = task * kScoreBatch;
+      const Index n = std::min(kScoreBatch, count - first);
+      std::vector<float> inputs(std::size_t{n} * kInputs);
+      for (Index i = 0; i < n; ++i) {
+        if (view.status[trackOffset + first + i] == PropagationStatus::kOk) {
+          followed_track::fillInputs<Det>(view, trackOffset + first + i, frame, *mGeometry, mPropagator, &inputs[std::size_t{i} * kInputs]);
+        }
+      }
+      if (mObserveFollowedInputs) {
+        std::ranges::copy(inputs, mFollowedInputs.begin() + static_cast<std::ptrdiff_t>(std::size_t{first} * kInputs));
+      }
+      if (mFollowedTrackModel) {
+        mFollowedTrackModel->score(inputs, std::span<float>{mFollowedScores}.subspan(first, n));
+      }
+    });
   }
 
   /// The earlier tracks `TrackStore::recommitChanged` just listed as
@@ -1674,6 +1754,14 @@ class Tracker
   std::vector<PropagationStatus> mFollowEndStatus;
   /// What the follow proposed, before the cut after it, for an iteration observer only.
   std::vector<typename Follow<Det>::Proposal> mSelectedProposals;
+  std::shared_ptr<const TrackSelectionModel> mFollowedTrackModel;
+  float mFollowedTrackCut = 0.F;
+  bool mObserveFollowedInputs = false;
+  bool mObserveTrimVersions = false;
+  std::vector<std::vector<follow::TrimVersion<Det>>> mTrimVersions;
+  bool mUnrestrictedTrim = false;
+  std::vector<float> mFollowedInputs;
+  std::vector<float> mFollowedScores;
   SensorCells<Det> mSensorCells;
   // Every row's time box by layer, for the last-row trim's chance density (`buildOccupancy`).
   BoundedVector<std::uint32_t> mOccupancyOffsets;

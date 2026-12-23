@@ -236,6 +236,14 @@ static std::int32_t run(std::int32_t argc, char** argv)
     ("track-selection-candidates", bpo::value(&options.trackSelectionCandidates)->default_value(""),
      "every record each iteration's selection had, in the quality order, with its rows' states in the used mask it found, its terms, whether it was accepted, "
      "and its truth, as CSV into <this>-records.csv; the particles its rows carry into <this>-particles.csv (study/tools/TrackSelectionStudy.h)") //
+    ("followed-tracks", bpo::value(&options.followedTracks)->default_value(""),
+     "every track each iteration's follow left, before the cut after it: its inputs of a trained score into <this>-inputs.f32, its truth into "
+     "<this>-tracks.csv, the particles into <this>-particles.csv (study/tools/FollowedTrackStudy.h)")                                                                                                      //
+    ("trim-versions", bpo::bool_switch(&options.trimVersions), "with --followed-tracks: also every version of each track the follow's trim could leave, into <this>-versions.bin and <this>-versions.f32") //
+    ("followed-track-model", bpo::value(&options.followedTrackModel)->default_value(""),
+     "an ONNX model that scores every track after the follow; a track is kept from the score --followed-track-cut on, the length after the follow and the pT floors are not read") //
+    ("followed-track-cut", bpo::value(&options.followedTrackCut)->default_value(0.5F), "with --followed-track-model: the score a track is kept from")                              //
+    ("unrestricted-trim", bpo::bool_switch(&options.unrestrictedTrim), "the follow's trim does not ask for the length after the follow and the pT floors")                         //
     ("track-selection-model-on-host", bpo::bool_switch(&options.hostScores),
      "GTRKReco<DET>.trackSelectionModel with a GPU backend: the host scores the device's records, equal inputs then have equal scores on every backend") //
     ("join-study", bpo::value(&options.joinStudy)->default_value(""),

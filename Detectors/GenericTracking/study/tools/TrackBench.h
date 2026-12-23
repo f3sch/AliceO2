@@ -57,6 +57,7 @@
 #include "CompleteAnatomy.h"
 #include "FitInputs.h"
 #include "FollowAnatomy.h"
+#include "FollowedTrackStudy.h"
 #include "JoinStudy.h"
 #include "PVAssociationStudy.h"
 #include "PrimaryVertexingStudy.h"
@@ -173,6 +174,11 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   std::string tofRows;                  ///< --tof-rows
   std::string joinStudy;                ///< --join-study
   std::string trackSelectionCandidates; ///< --track-selection-candidates
+  std::string followedTracks;           ///< --followed-tracks
+  bool trimVersions = false;            ///< --trim-versions
+  std::string followedTrackModel;       ///< --followed-track-model
+  float followedTrackCut = 0.5F;        ///< --followed-track-cut
+  bool unrestrictedTrim = false;        ///< --unrestricted-trim
   bool hostScores = false;              ///< --track-selection-model-on-host
   std::string fakesOut;                 ///< --fakes-out
   std::string recordFates;              ///< --record-fates
@@ -2395,6 +2401,27 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   if (options.verticesOnly && (!truth || device || !param.seedingVertexer)) {
     throw std::runtime_error("--seeding-vertices-only needs the MC truth, the host and GTRKReco<DET>.seedingVertexer");
   }
+  if (device && (!options.followedTracks.empty() || !options.followedTrackModel.empty())) {
+    throw std::runtime_error("--followed-tracks and --followed-track-model run on the host");
+  }
+  tracker.setUnrestrictedTrim(options.unrestrictedTrim);
+  std::optional<study::FollowedTrackStudy<Det>> followedTrackStudy;
+  if (!options.followedTracks.empty()) {
+    if (!truth) {
+      throw std::runtime_error("--followed-tracks needs the MC truth");
+    }
+    followedTrackStudy.emplace(options.followedTracks, *truth, comparison, options.trimVersions);
+    tracker.observeFollowedInputs(true);
+    tracker.observeTrimVersions(options.trimVersions);
+  }
+  if (!options.followedTrackModel.empty()) {
+    std::ifstream file(options.followedTrackModel, std::ios::binary);
+    const std::vector<char> onnx{std::istreambuf_iterator<char>{file}, {}};
+    if (onnx.empty()) {
+      throw std::runtime_error("cannot read " + options.followedTrackModel);
+    }
+    tracker.setFollowedTrackModel(loadTrackSelectionModel(onnx, kNFollowedTrackInputs<Det>), options.followedTrackCut);
+  }
   std::optional<study::TrackSelectionStudy<Det>> trackSelectionStudy;
   if (!options.trackSelectionCandidates.empty()) {
     if (!truth) {
@@ -2534,7 +2561,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   }
   // The looper tag's edges of a run, for --legs-out: each with its iteration.
   std::vector<std::pair<std::uint32_t, typename LooperTag<Det>::Edge>> looperEdges;
-  if (kWorkCounters || options.funnel || completeAnatomy || studies.active() || seedingReal || !options.legsOut.empty() || trackSelectionStudy) {
+  if (kWorkCounters || options.funnel || completeAnatomy || studies.active() || seedingReal || !options.legsOut.empty() || trackSelectionStudy || followedTrackStudy) {
     tracker.setIterationObserver([&](const Controller& observed, const Controller::IterationObservation& iteration) {
       if (!options.legsOut.empty()) {
         // A run's iterations come in order: an earlier one begins the next run.
@@ -2595,6 +2622,9 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
       }
       if (trackSelectionStudy) {
         trackSelectionStudy->observe(iteration, observed.iteration(iteration.iteration), frame, tracking);
+      }
+      if (followedTrackStudy) {
+        followedTrackStudy->observe(iteration, observed.iteration(iteration.iteration), frame, tracking);
       }
     });
   }
