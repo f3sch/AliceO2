@@ -49,8 +49,8 @@
 #include "Platform.cuh"
 #include "RoadGlue.cuh"
 #include "SeedingVertexGlue.cuh"
-#include "SelectionGlue.cuh"
 #include "SliceGlue.cuh"
+#include "TrackSelectionGlue.cuh"
 #include "TrackerBodies.cuh"
 
 #include "GenericTracking/Tracking/Definitions.h"
@@ -134,7 +134,7 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
   static constexpr std::uint32_t kLayerCount = LayerRowMap<Det>::kLayerCount;
   static constexpr std::uint32_t kInitialStaging = std::uint32_t{1} << 20U;
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
-  using Records = DeviceStageOutput<SelectionRecordOf<kMaxClusters>::template RecordT>;
+  using Records = DeviceStageOutput<TrackSelectionRecordOf<kMaxClusters>::template RecordT>;
   using CapturedRoads = DeviceColumns<tracker_detail::CapturedRoadOf<kMaxClusters>::template RecordT>;
   using IterationReport = typename DeviceTracker<Det>::IterationReport;
   using Tracks = typename DeviceTracker<Det>::Tracks;
@@ -165,6 +165,8 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
     mStream.synchronize();
     closeFrom(Scope::kRun);
   }
+
+  void setTrackSelectionModel(std::shared_ptr<DeviceTrackSelectionModel> model) final { mTrackSelectionModel = std::move(model); }
 
   void attach(DeviceBlock block) final
   {
@@ -1240,8 +1242,16 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
     }
     mRuntime->copyOnDevice(working.data(), std::as_const(mUsed).data(), rows, mStream);
 
-    selection_glue::Selected selected;
-    StageStatus status = selection_glue::select<kMaxClusters>(*mRuntime, mArena, mStream, records, recordCount, working.data(), rows, hostParameters.sharedInnermost, selected);
+    track_selection_glue::Selected selected;
+    const auto select = [&](const auto& scorer) { return track_selection_glue::select<kMaxClusters>(*mRuntime, mArena, mStream, records, recordCount, working.data(), rows, hostParameters.sharedInnermost, selected, scorer); };
+    StageStatus status = StageStatus::kComplete;
+    if (mTrackSelectionModel) {
+      status = select([&](const Index* ranked, Index nRanked, float* scores) {
+        return track_selection_glue::scoreRecords<Det>(*mRuntime, mArena, mStream, *mTrackSelectionModel, records, ranked, nRanked, rows, std::as_const(mFrame).data(), std::as_const(mGeometry).data(), scores, report.readbacks);
+      });
+    } else {
+      status = select(NoScorer{});
+    }
     report.readbacks += selected.readbacks;
     if (status != StageStatus::kComplete) {
       return status;
@@ -2143,7 +2153,8 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
   DeviceStream mStream;
   GpuStage<TrackletT> mTrackletStage;
   GpuStage<NeighbourT> mNeighbourStage;
-  GpuStage<SelectionRecordOf<kMaxClusters>::template RecordT> mRecordStage;
+  GpuStage<TrackSelectionRecordOf<kMaxClusters>::template RecordT> mRecordStage;
+  std::shared_ptr<DeviceTrackSelectionModel> mTrackSelectionModel; ///< scores the selections' records; null, the quality order
   GpuStage<PartnerProposal::template RecordT> mPartnerStage;
   GpuStage<join::PairCandidate::template RecordT> mJoinStage;
   GpuStage<looper::PairCandidate::template RecordT> mLooperStage;
@@ -2152,8 +2163,8 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
   GpuStage<inactive::RowCandidate::template RecordT> mInactiveStage;
   DeviceColumnChunks<tracker_detail::CapturedRoadOf<kMaxClusters>::template RecordT> mRoadChunks; ///< the open batch's roads, a chunk per slice
   std::uint32_t mRoadBatch = 0U;                                                                  ///< the roads that fill the device: a batch's fit is due at them
-  DeviceColumnChunks<SelectionRecordOf<kMaxClusters>::template RecordT> mChunks;
-  DeviceColumns<SelectionRecordOf<kMaxClusters>::template RecordT> mGathered;
+  DeviceColumnChunks<TrackSelectionRecordOf<kMaxClusters>::template RecordT> mChunks;
+  DeviceColumns<TrackSelectionRecordOf<kMaxClusters>::template RecordT> mGathered;
   DeviceColumnChunks<TrackRecord::template RecordT> mTrackChunks;
   /// Beside them, each track's overlap partners: their count per track, and
   /// the partners, track after track.

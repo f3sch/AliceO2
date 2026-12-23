@@ -31,6 +31,7 @@
 #include "GenericTracking/Tracking/Material.h"
 #include "GenericTracking/Tracking/SeedingVertexPass.h"
 #include "GenericTracking/Tracking/Tracker.h"
+#include "GenericTracking/Study/HostScoredTrackSelection.h"
 #include "GenericTracking/Study/StageComparison.h"
 
 #include "DeviceTestFixture.h"
@@ -195,9 +196,31 @@ struct Options {
   /// Between the two iterations one that finds no record (`kNoTrackPtGeV`),
   /// at whose end the first's tracks are followed again (`followEarlier`).
   bool emptyIteration = false;
+  /// The selections by a score of the records' inputs (`InputsModel`).
+  bool scored = false;
 };
 
-std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma" : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : ""); }
+/// A score that depends on every input and refuses nothing, and the inputs it
+/// was given.
+class InputsModel final : public TrackSelectionModel
+{
+ public:
+  void score(std::vector<float>& inputs, std::span<float> scores) const final
+  {
+    const std::size_t width = inputs.size() / scores.size();
+    for (std::size_t record = 0; record < scores.size(); ++record) {
+      float sum = 0.F;
+      for (std::size_t input = 0; input < width; ++input) {
+        sum += inputs[(record * width) + input] * static_cast<float>(input + 1U);
+      }
+      scores[record] = 0.5F + (0.5F / (1.F + std::abs(sum)));
+    }
+    seen.insert(seen.end(), inputs.begin(), inputs.end());
+  }
+  mutable std::vector<float> seen;
+};
+
+std::string describe(const Options& options) { return std::string{options.source == VertexSource::kBeamLine ? "beam line" : "seeding-vertex list"} + ", width " + std::to_string(options.width) + ", shared " + std::to_string(options.sharedInnermost) + (options.extension ? ", follow" : ", no follow") + (options.kinkSigma > 1. ? ", kink allowance " + std::to_string(options.kinkSigma) + " sigma" : "") + (options.minClusters != 0 ? ", " + std::to_string(options.minClusters) + " clusters" : "") + (options.emptyIteration ? ", an iteration without records" : "") + (options.scored ? ", scored" : ""); }
 
 std::unique_ptr<Host> makeHost(const Options& options)
 {
@@ -347,6 +370,14 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
   const std::span<const SeedingVertex> vertices = options.source == VertexSource::kSeedingVertices ? std::span<const SeedingVertex>{vertexList} : std::span<const SeedingVertex>{};
   const auto tracker = makeHost(options);
   configure(device, *tracker);
+  const auto hostModel = std::make_shared<const InputsModel>();
+  const auto deviceModel = std::make_shared<const InputsModel>();
+  if (options.scored) {
+    tracker->setTrackSelectionModel(hostModel);
+    device.setTrackSelectionModel(std::make_shared<study::HostScoredTrackSelection>(deviceModel, kNTrackSelectionInputs<Det>));
+  } else {
+    device.setTrackSelectionModel(nullptr);
+  }
   const auto plan = tracker->planTimeframe(*fixture.frame, frameBounds(*fixture.frame), vertices, options.width);
   BOOST_REQUIRE((device.beginTimeframe(*fixture.frame, plan) == StageStatus::kComplete));
 
@@ -366,7 +397,7 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
     BOOST_TEST_CONTEXT("iteration " << iteration.iteration)
     {
       // The records of every slice, gathered in slice order: the host's appended ones.
-      const auto records = study::compareColumns<SelectionRecordOf<maxChainLayers<Det>>::RecordT>(selection.records(), selection.recordCount(), std::as_const(onDevice.records).view(), onDevice.records.size());
+      const auto records = study::compareColumns<TrackSelectionRecordOf<maxChainLayers<Det>>::RecordT>(selection.records(), selection.recordCount(), std::as_const(onDevice.records).view(), onDevice.records.size());
 #ifdef GPUCA_DETERMINISTIC_MODE
       BOOST_TEST(records.identical());
       BOOST_TEST(std::ranges::equal(selection.ranked(), onDevice.ranked));
@@ -436,6 +467,12 @@ Totals compare(DeviceTracker<Det>& device, const Options& options)
   BOOST_REQUIRE(result.status == StageStatus::kComplete);
   BOOST_TEST(result.store->size() > 0U);
   BOOST_TEST(totals.iterations == tracker->iterationCount());
+  // What the model read of every record, in the quality order.
+  BOOST_TEST(hostModel->seen.empty() != options.scored);
+  BOOST_TEST(hostModel->seen.size() == deviceModel->seen.size());
+#ifdef GPUCA_DETERMINISTIC_MODE
+  BOOST_TEST(hostModel->seen == deviceModel->seen, boost::test_tools::per_element());
+#endif
   // The timeframe's tracks: every iteration's, in order.
   TrackRefit<Det>::Tracks tracks;
   tracks.setMemoryResource(pool.get());
@@ -457,6 +494,7 @@ std::vector<Options> configurations()
     result.push_back({.source = source, .width = 13, .minClusters = 6});
     result.push_back({.source = source, .width = 1000, .minClusters = 8});
     result.push_back({.source = source, .width = 13, .emptyIteration = true});
+    result.push_back({.source = source, .width = 13, .kinkSigma = 5., .scored = true});
   }
   return result;
 }

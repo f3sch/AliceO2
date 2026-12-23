@@ -30,6 +30,7 @@
 #include "CCDB/BasicCCDBManager.h"
 #include "CommonUtils/NameConf.h"
 #include "DataFormatsParameters/GRPMagField.h"
+#include "DetectorsRaw/HBFUtils.h"
 #include "IOTOFSimulation/DPLDigitizerParam.h"
 
 #include <algorithm>
@@ -66,7 +67,7 @@ static std::int32_t run(std::int32_t argc, char** argv)
     ("detector,d", bpo::value(&options.detector)->required(), "its, its3, mft, trk or trktof: the ITS, ITS3, the MFT, ALICE 3's barrel on O2's clusters, or with its TOF layers") //
     ("ccdb-url", bpo::value(&options.ccdbUrl)->default_value(o2::base::NameConf::getCCDBServer()),
      "the conditions' CCDB, e.g. file://<sample>/ccdb for its snapshots: the aligned geometry (GLO/Config/GeometryAligned), the field (GLO/Config/GRPMagField, not "
-     "for trk) and the material LUT (ITS/Param/MatLUT, MFT/Param/MatLUT, TRK/Param/MatLUT, for trktof TRK/Param/MatLUTTOF), the sink's conditions") //
+     "for trk) and the material LUT (ITS/Param/MatLUT, MFT/Param/MatLUT, TRK/Param/MatLUT, for trktof TRK/Param/MatLUTTOF), the sink's conditions; the track selection model at GTRKReco<DET>.trackSelectionModel, if set") //
     ("input,i", bpo::value(&options.input)->default_value("tracking-input.bin"),
      "the sink's --dump-tracking-input file")                                                                                                          //
     ("truth", bpo::value(&options.truth)->default_value(""), "its MC truth; <input>.truth if empty and that exists")                                   //
@@ -232,6 +233,11 @@ static std::int32_t run(std::int32_t argc, char** argv)
     ("legs-out", bpo::value(&options.legsOut)->default_value(""),
      "with --hits: write the last run's tracks, the rows they hold with each label's leg and the particles labelled there (a looper census) "
      "here") //
+    ("track-selection-candidates", bpo::value(&options.trackSelectionCandidates)->default_value(""),
+     "every record each iteration's selection had, in the quality order, with its rows' states in the used mask it found, its terms, whether it was accepted, "
+     "and its truth, as CSV into <this>-records.csv; the particles its rows carry into <this>-particles.csv (study/tools/TrackSelectionStudy.h)") //
+    ("track-selection-model-on-host", bpo::bool_switch(&options.hostScores),
+     "GTRKReco<DET>.trackSelectionModel with a GPU backend: the host scores the device's records, equal inputs then have equal scores on every backend") //
     ("join-study", bpo::value(&options.joinStudy)->default_value(""),
      "write the track join run again after each iteration here, nothing applied: every pair its search lists, why it refuses one, and the truth's pairs "
      "it does not list") //
@@ -341,6 +347,10 @@ static std::int32_t run(std::int32_t argc, char** argv)
   }
   // The conditions' CCDB: TrackBench.h reads the geometry and the material LUT from it too.
   o2::ccdb::BasicCCDBManager::instance().setURL(options.ccdbUrl);
+  if (const auto start = o2::raw::HBFUtils::Instance().startTime; start != 0U) {
+    // The objects valid at the dump's time, not today's.
+    o2::ccdb::BasicCCDBManager::instance().setTimestamp(static_cast<std::int64_t>(start));
+  }
   double bz = 0.;
   if (options.detector == "trk" || options.detector == "trktof") {
     // ALICE 3's field is not in its GRP: O2's ALICE 3 field, as the workflow's conditions take it.

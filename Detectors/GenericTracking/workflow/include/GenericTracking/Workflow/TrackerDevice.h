@@ -34,6 +34,7 @@
 #include "GenericTracking/Workflow/GPURecoTracking.h"
 #include "GenericTracking/Workflow/GridConfig.h"
 #include "GenericTracking/Workflow/RecoParam.h"
+#include "GenericTracking/Workflow/TrackSelectionModelCondition.h"
 #include "GenericTracking/Workflow/TrackerSpec.h"
 #include "GenericTracking/Workflow/TrackingInterface.h"
 
@@ -96,6 +97,7 @@ template <DetectorLayout Det, class RunConditions>
 void trackTimeframe(o2::framework::ProcessingContext& pc, TrackingInterface<Det>& interface, RunConditions& conditions, bool withVertices)
 {
   conditions.checkUpdates(pc);
+  TrackSelectionModelCondition<Det>::checkUpdates(pc);
   const auto orbit = pc.services().get<o2::framework::TimingInfo>().firstTForbit;
   auto [tracks, trackOffsets, trackReferences, vertices, contributors, selectedROFs] = makeTrackerProducts<Det>(pc);
   // The vertex cut's measurements and the tracking's seeds, alive until the
@@ -216,7 +218,12 @@ class TrackerTask : public o2::framework::Task
   /// The GPU released here: the task itself is never destroyed at the exit.
   void stop() final { mInterface.releaseDevice(); }
 
-  void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final { mConditions->finaliseCCDB(matcher, obj); }
+  void finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final
+  {
+    if (!TrackSelectionModelCondition<Det>::finaliseCCDB(matcher, obj, mInterface)) {
+      mConditions->finaliseCCDB(matcher, obj);
+    }
+  }
 
   void run(o2::framework::ProcessingContext& pc) final { trackTimeframe<Det>(pc, mInterface, *mConditions, mWithVertices); }
 
@@ -235,6 +242,7 @@ o2::framework::DataProcessorSpec getTrackerSpec(bool withVertices)
   auto inputs = measurementInputs<Det>(withVertices);
   FrameSelectionOf<Det>::type::addMaskInputs(inputs);
   const auto conditions = std::make_shared<Conditions<Det, true>>(inputs);
+  TrackSelectionModelCondition<Det>::declare(inputs);
   return DataProcessorSpec{
     .name = deviceName<Det>("tracker"),
     .inputs = inputs,
@@ -262,6 +270,7 @@ class GPURecoTrackingOf final : public GPURecoTracking
     auto own = measurementInputs<Det>(false);
     FrameSelectionOf<Det>::type::addMaskInputs(own);
     mConditions = std::make_unique<RunConditions>(own);
+    TrackSelectionModelCondition<Det>::declare(own);
     inputs.insert(inputs.end(), own.begin(), own.end());
   }
 
@@ -278,7 +287,7 @@ class GPURecoTrackingOf final : public GPURecoTracking
     mInterface.initDevice(reconstruction);
   }
 
-  bool finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final { return mConditions->finaliseCCDB(matcher, obj); }
+  bool finaliseCCDB(o2::framework::ConcreteDataMatcher& matcher, void* obj) final { return TrackSelectionModelCondition<Det>::finaliseCCDB(matcher, obj, mInterface) || mConditions->finaliseCCDB(matcher, obj); }
 
   void run(o2::framework::ProcessingContext& pc, bool reconstructed) final
   {

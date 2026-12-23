@@ -39,6 +39,7 @@
 #endif
 
 #include <cstdint>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -227,6 +228,12 @@ struct RecoSettings {
   /// iterationFollow; iterationMinClustersAfterFollow applies to the
   /// iteration's own tracks only.
   std::vector<std::int32_t> iterationFollowEarlier;
+
+  /// The CCDB path of the trained model whose scores every iteration's
+  /// selection takes its records by, refusing what it scores below the cut
+  /// (TrackSelectionModelCondition.h), `ITS/Calib/TrackSelectionModel` say; on the
+  /// host and on CUDA. Empty, the default, the quality order.
+  std::string trackSelectionModel;
 
   /// Requested width of one time slice [ps]. The actual width is rounded up
   /// to whole grid blocks, and zero means one slice over the timeframe.

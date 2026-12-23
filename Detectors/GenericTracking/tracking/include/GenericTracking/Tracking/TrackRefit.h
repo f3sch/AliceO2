@@ -28,9 +28,9 @@
 #include "GenericTracking/Tracking/KFTrackFitter.h"
 #include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/RoadFit.h"
-#include "GenericTracking/Tracking/Selection.h"
 #include "GenericTracking/Tracking/StageOutput.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
 #include <memlayout/wrapper.h>
@@ -226,7 +226,7 @@ class TrackRefit
   /// the tracks already held. \a forEach(elements, body) runs body(element)
   /// for every element, serially or in parallel.
   template <typename ForEach>
-  [[nodiscard]] StageStatus run(ForEach forEach, const GlobalSelection<kMaxClusters>& selection, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, std::uint8_t iteration)
+  [[nodiscard]] StageStatus run(ForEach forEach, const GlobalTrackSelection<kMaxClusters>& selection, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, std::uint8_t iteration)
   {
     return guardOutOfMemory([&] {
       const auto selected = selection.selected();

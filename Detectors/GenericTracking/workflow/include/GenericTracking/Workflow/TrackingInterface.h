@@ -39,12 +39,15 @@
 #include "GenericTracking/Base/FrameTiming.h"
 #include "GenericTracking/Base/Geometry.h"
 #include "GenericTracking/Base/LayerSpec.h"
+#include "GenericTracking/Tracking/GPU/DeviceTrackSelectionModel.h"
 #include "GenericTracking/Tracking/GPU/DeviceTracker.h"
 #include "GenericTracking/Tracking/LinkMaterialFill.h"
 #include "GenericTracking/Tracking/PairCut.h"
 #include "GenericTracking/Tracking/SeedingVertexPass.h"
 #include "GenericTracking/Tracking/StageOutput.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Tracking/TrackSelectionInputs.h"
+#include "GenericTracking/Tracking/TrackSelectionModel.h"
 #include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 #include "GenericTracking/Workflow/BeamLine.h"
@@ -160,7 +163,36 @@ class TrackingInterface
   void releaseDevice() noexcept
   {
     mDevice.reset();
+    mDeviceTrackSelectionModel.reset();
     mContext.reset();
+  }
+
+  /// The model \a onnx, an ONNX file's bytes, for the selections of the
+  /// tracker that runs, the host's or the device's: of the one there is and of
+  /// every one configured after. After initDevice.
+  void loadTrackSelectionModel(std::span<const char> onnx)
+  {
+    if (mContext) {
+      setDeviceTrackSelectionModel(loadDeviceTrackSelectionModel(onnx, kNTrackSelectionInputs<Det>, mContext->backend().backend(), mContext->device()));
+    } else {
+      setTrackSelectionModel(gtrk::loadTrackSelectionModel(onnx, kNTrackSelectionInputs<Det>));
+    }
+  }
+  /// The host tracker's model (`Tracker::setTrackSelectionModel`), and the device
+  /// tracker's (`DeviceTracker::setTrackSelectionModel`), as above.
+  void setTrackSelectionModel(std::shared_ptr<const TrackSelectionModel> model)
+  {
+    mTrackSelectionModel = std::move(model);
+    if (mTracker) {
+      mTracker->setTrackSelectionModel(mTrackSelectionModel);
+    }
+  }
+  void setDeviceTrackSelectionModel(std::shared_ptr<DeviceTrackSelectionModel> model)
+  {
+    mDeviceTrackSelectionModel = std::move(model);
+    if (mDevice) {
+      mDevice->setTrackSelectionModel(mDeviceTrackSelectionModel);
+    }
   }
 
   [[nodiscard]] bool configured() const { return mTracker != nullptr; }
@@ -244,6 +276,11 @@ class TrackingInterface
       LOGP(info, "the tracker's memory, its seeding vertexer's included, limited to {:.3f} GB (GTRKReco<DET>.memoryLimitGB)", param.memoryLimitGB);
     }
     mTracker->setTrackModel(*mTracking, propagator());
+    if (!param.trackSelectionModel.empty() && !mTrackSelectionModel && !mDeviceTrackSelectionModel) {
+      LOGP(fatal, "GTRKReco<DET>.trackSelectionModel is {}, and this device loaded none", param.trackSelectionModel);
+      return;
+    }
+    mTracker->setTrackSelectionModel(mTrackSelectionModel);
     if (mContext) {
       configureDevice(settings);
     }
@@ -452,6 +489,7 @@ class TrackingInterface
       mDevicePool = trackerMemoryPool(recoParam<Det>());
       mDeviceTracks.setMemoryResource(mDevicePool.get());
       mDeviceStore.setMemoryPool(mDevicePool);
+      mDevice->setTrackSelectionModel(mDeviceTrackSelectionModel);
     }
     mDeviceIterations.clear();
     mDeviceWindows.clear();
@@ -550,9 +588,10 @@ class TrackingInterface
   const Material* mMaterial = nullptr; ///< the condition's (MaterialLUT.h)
   std::unique_ptr<TrackingGeometry<Det>> mTracking;
   /// The LUT the tracking geometry's material tables were filled from.
-  BeamLine mBeamLine;                     ///< the producer's, the trackers were built for
-  std::optional<GridGeometry<Det>> mGrid; ///< the grid's layout, the producer's (MeasurementGeometry)
-  std::vector<FrameTiming> mFrames;       ///< each layer's readout frames, the grid's
+  BeamLine mBeamLine;                                              ///< the producer's, the trackers were built for
+  std::optional<GridGeometry<Det>> mGrid;                          ///< the grid's layout, the producer's (MeasurementGeometry)
+  std::vector<FrameTiming> mFrames;                                ///< each layer's readout frames, the grid's
+  std::shared_ptr<const TrackSelectionModel> mTrackSelectionModel; ///< the host tracker's; null, the quality order
   std::shared_ptr<BoundedMemoryResource> mPool;
   std::unique_ptr<Controller> mTracker;                ///< each iteration from its configured source (GTRKReco<DET>.iterationVertexSource)
   std::unique_ptr<SeedingVertexing> mSeedingVertexing; ///< the seeding vertexer before the tracking (GTRKReco<DET>.seedingVertexer); none without
@@ -560,11 +599,12 @@ class TrackingInterface
   VertexSource mTrackerSource = VertexSource::kBeamLine;
   std::string mTrackerLabel;
   TrackingDevice mDeviceOptions;
-  std::unique_ptr<DeviceContext> mContext;                 ///< the GPU, on a GPU backend: its reconstruction, the arena's block and the runtime
-  DeviceBlock mBlock;                                      ///< the device memory each timeframe attaches
-  std::unique_ptr<Device> mDevice;                         ///< the device tracker, on the context; released before it
-  std::vector<IterationParameters<Det>> mDeviceIterations; ///< as configured on the device: the host tracker's, then the pass
-  std::vector<SearchWindowParams> mDeviceWindows;          ///< the same iterations' windows
+  std::unique_ptr<DeviceContext> mContext;                               ///< the GPU, on a GPU backend: its reconstruction, the arena's block and the runtime
+  DeviceBlock mBlock;                                                    ///< the device memory each timeframe attaches
+  std::shared_ptr<DeviceTrackSelectionModel> mDeviceTrackSelectionModel; ///< the device tracker's, in memory of the context's device; null, the quality order
+  std::unique_ptr<Device> mDevice;                                       ///< the device tracker, on the context; released before it
+  std::vector<IterationParameters<Det>> mDeviceIterations;               ///< as configured on the device: the host tracker's, then the pass
+  std::vector<SearchWindowParams> mDeviceWindows;                        ///< the same iterations' windows
   /// The timeframe's, which the device reads until endTimeframe: the plan
   /// of the seeding vertexer's pass, the tracking's plan, the seeding vertexer's list, the
   /// tracks downloaded into the pool, the calls' report.

@@ -36,13 +36,15 @@
 #include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/RoadCount.h"
 #include "GenericTracking/Tracking/RoadFit.h"
-#include "GenericTracking/Tracking/Selection.h"
 #include "GenericTracking/Tracking/SensorCells.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
 #include "GenericTracking/Tracking/TimeFrameScratch.h"
 #include "GenericTracking/Tracking/TrackJoin.h"
 #include "GenericTracking/Tracking/TrackRefit.h"
+#include "GenericTracking/Tracking/TrackSelection.h"
+#include "GenericTracking/Tracking/TrackSelectionInputs.h"
+#include "GenericTracking/Tracking/TrackSelectionModel.h"
 #include "GenericTracking/Tracking/TrackStore.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 #include "GenericTracking/Tracking/TrackletSort.h"
@@ -109,7 +111,7 @@ class Tracker
   using Index = Tracklets::Index;
   static constexpr std::uint32_t kLayerCount = Scratch::kLayerCount;
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
-  using Records = StageOutput<SelectionRecordOf<kMaxClusters>::template RecordT>;
+  using Records = StageOutput<TrackSelectionRecordOf<kMaxClusters>::template RecordT>;
 
   /// A slice's tracklets, the triplets built from them with their levels and
   /// each triplet's predecessors, all valid until the next run.
@@ -248,7 +250,7 @@ class Tracker
     mTripletStage.setPhases({.reset = Phase::kTripletReset, .generate = Phase::kTripletGenerate, .scan = Phase::kTripletScan, .place = Phase::kTripletPlace});
     mNeighbourStage.setPhases({.reset = Phase::kNeighbourReset, .generate = Phase::kNeighbourGenerate, .scan = Phase::kNeighbourScan, .place = Phase::kNeighbourPlace});
     mRecordStage.setPhases({.reset = Phase::kRoadFitReset, .generate = Phase::kRoadFitGenerate, .scan = Phase::kRoadFitScan, .place = Phase::kRoadFitPlace});
-    mSelection.setMemoryPool(mMemoryPool);
+    mTrackSelection.setMemoryPool(mMemoryPool);
     mRefit.setMemoryPool(mMemoryPool);
     mStore.setMemoryPool(mMemoryPool);
     mPartners.setMemoryPool(mMemoryPool);
@@ -258,7 +260,7 @@ class Tracker
     mLooperTag.setMemoryPool(mMemoryPool);
     mInactiveRows.setMemoryPool(mMemoryPool);
     mMatch.setMemoryPool(mMemoryPool);
-    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeSelection, mKeptTracks, mChangedTracks, mClaims, mPartnerCandidates);
+    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeTrackSelection, mKeptTracks, mChangedTracks, mClaims, mPartnerCandidates);
     mDropScratch.setMemoryResource(mMemoryPool.get());
   }
 
@@ -319,10 +321,10 @@ class Tracker
     learnStaging(StagingSite::kRecords, mRecordStage);
     releaseIterationStorage();
     mLooperTag.clear();
-    mSelection.clearStorage();
+    mTrackSelection.clearStorage();
     mRefit.clearStorage();
     mStore.clearStorage();
-    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeSelection, mClaims);
+    deepVectorClear(mMemoryPool.get(), mUsed, mUsedBeforeTrackSelection, mClaims);
     deepVectorClear(mMemoryPool.get(), mOccupancyOffsets, mOccupancyLower, mOccupancyUpper);
     deepVectorClear(mFollowStartInner);
     deepVectorClear(mFollowStart);
@@ -520,7 +522,7 @@ class Tracker
   /// done. The selection's records() are every slice's, appended in order.
   struct IterationObservation {
     std::uint32_t iteration = 0U;
-    const GlobalSelection<kMaxClusters>* selection = nullptr;
+    const GlobalTrackSelection<kMaxClusters>* selection = nullptr;
     const IterationSummary* summary = nullptr;
     std::span<const std::uint8_t> used;                        ///< the mask after the iteration
     const TrackRefit<Det>::Tracks* tracks = nullptr;           ///< every iteration's so far
@@ -566,6 +568,10 @@ class Tracker
   void setSliceObserver(SliceObserver observer) { mSliceObserver = std::move(observer); }
   /// Called by `run` after every completed iteration, as the slice observer.
   void setIterationObserver(IterationObserver observer) { mIterationObserver = std::move(observer); }
+
+  /// The model that scores each selection's records from the next run on
+  /// (`scoreRecords`); null, the selection takes them in the quality order.
+  void setTrackSelectionModel(std::shared_ptr<const TrackSelectionModel> model) { mTrackSelectionModel = std::move(model); }
 
   /// The source map of the last slice: its halo rows.
   [[nodiscard]] const Scratch::Sources& sources() const { return mScratch.sources(); }
@@ -742,7 +748,7 @@ class Tracker
     mRecordStage.releaseStorage();
     mRoads.clearStorage();
     mRecords.clearStorage();
-    mSelection.clearRecordStorage();
+    mTrackSelection.clearRecordStorage();
     mFollow.clearStorage();
     mFollowEarlier.clearStorage();
     mJoin.clearStorage();
@@ -763,7 +769,7 @@ class Tracker
     // The selection's sorts on the tracker's threads, as its loops.
     const auto sort = [&](std::span<std::uint32_t> indices, const auto& less) { mNeighbourStage.sortIndices(indices, less); };
     summary.haloPS = plan.haloPS;
-    mSelection.clear();
+    mTrackSelection.clear();
     mPartnerCandidates.clear();
     // With followEarlier the earlier iterations' tracks are followed first,
     // with this iteration's settings: the rows they take are theirs before
@@ -815,33 +821,40 @@ class Tracker
     }
 
     {
-      const profile::Zone zone{Phase::kSelection};
+      const profile::Zone zone{Phase::kTrackSelection};
       // The mask as the selection finds it, for the drop after the follow:
       // any selected track's refit may fail.
       summary.status = guardOutOfMemory([&] {
         // Overwritten whole: kept from iteration to iteration, copied in parallel.
-        resizeBoundedVector(mUsedBeforeSelection, mUsed.size(), mMemoryPool.get());
-        copyInParallel(std::span<const std::uint8_t>{mUsed}, std::span<std::uint8_t>{mUsedBeforeSelection});
+        resizeBoundedVector(mUsedBeforeTrackSelection, mUsed.size(), mMemoryPool.get());
+        copyInParallel(std::span<const std::uint8_t>{mUsed}, std::span<std::uint8_t>{mUsedBeforeTrackSelection});
         return StageStatus::kComplete;
       });
       if (summary.status != StageStatus::kComplete) {
         return;
       }
-      summary.status = mSelection.select(forEach, sort, mIterations[iteration].sharedInnermost, mUsed);
+      const auto select = [&](const auto& scorer) { return mTrackSelection.select(forEach, sort, mIterations[iteration].sharedInnermost, mUsed, scorer); };
+      if (mTrackSelectionModel) {
+        summary.status = select([&](std::span<const Index> ranked, std::span<float> scores) {
+          scoreRecords<Det, kMaxClusters>(*mTrackSelectionModel, mTrackSelection.records(), ranked, frame, *mGeometry, forEachIn(1U), [&](std::span<std::uint64_t> keys) { mNeighbourStage.sortKeys(keys); }, mMemoryPool.get(), scores);
+        });
+      } else {
+        summary.status = select(NoScorer{});
+      }
     }
-    summary.records = mSelection.recordCount();
-    summary.recordBytes = summary.records * sizeof(typename BoundedColumns<SelectionRecordOf<kMaxClusters>::template RecordT>::Record);
-    summary.duplicates = mSelection.duplicates();
-    summary.mismatches = mSelection.mismatches();
-    summary.rounds = mSelection.rounds();
-    summary.tracks = static_cast<std::uint32_t>(mSelection.selected().size());
+    summary.records = mTrackSelection.recordCount();
+    summary.recordBytes = summary.records * sizeof(typename BoundedColumns<TrackSelectionRecordOf<kMaxClusters>::template RecordT>::Record);
+    summary.duplicates = mTrackSelection.duplicates();
+    summary.mismatches = mTrackSelection.mismatches();
+    summary.rounds = mTrackSelection.rounds();
+    summary.tracks = static_cast<std::uint32_t>(mTrackSelection.selected().size());
     const auto trackOffset = mRefit.size();
     bool followed = false;
     bool started = false;
     if (summary.status == StageStatus::kComplete) {
       {
         const profile::Zone zone{Phase::kRefit};
-        summary.status = mRefit.run(fits, mSelection, mIterations[iteration], frame, *mGeometry, mPropagator, static_cast<std::uint8_t>(iteration));
+        summary.status = mRefit.run(fits, mTrackSelection, mIterations[iteration], frame, *mGeometry, mPropagator, static_cast<std::uint8_t>(iteration));
       }
       const auto status = mRefit.tracks().view().status;
       for (auto track = trackOffset; track < mRefit.size(); ++track) {
@@ -926,7 +939,7 @@ class Tracker
       const profile::Zone zone{Phase::kObservers};
       mIterationObserver(*this, {
                                   .iteration = iteration,
-                                  .selection = &mSelection,
+                                  .selection = &mTrackSelection,
                                   .summary = &summary,
                                   .used = mUsed,
                                   .tracks = &mRefit.tracks(),
@@ -1010,12 +1023,12 @@ class Tracker
       const auto track = trackOffset + mKeptTracks[at];
       for (std::uint8_t i = 0U; i < view.count[track]; ++i) {
         const auto row = view.clusters[track].index[i];
-        std::atomic_ref<std::uint8_t>{mUsedBeforeSelection[row]}.store(mUsed[row], std::memory_order_relaxed);
+        std::atomic_ref<std::uint8_t>{mUsedBeforeTrackSelection[row]}.store(mUsed[row], std::memory_order_relaxed);
       }
     });
     const std::uint32_t dropped = count - kept;
     keepTracks(trackOffset, followed, started);
-    copyInParallel(std::span<const std::uint8_t>{mUsedBeforeSelection}, std::span<std::uint8_t>{mUsed});
+    copyInParallel(std::span<const std::uint8_t>{mUsedBeforeTrackSelection}, std::span<std::uint8_t>{mUsed});
     return dropped;
   }
 
@@ -1449,8 +1462,8 @@ class Tracker
     if (fitted != StageStatus::kComplete) {
       return fitted;
     }
-    const profile::Zone zone{Phase::kSelectionAppend};
-    return mSelection.append(mRecords, spreadForEach());
+    const profile::Zone zone{Phase::kTrackSelectionAppend};
+    return mTrackSelection.append(mRecords, spreadForEach());
   }
 
   /// The slice's roads numbered from the counts that came with the
@@ -1621,6 +1634,7 @@ class Tracker
   TrackletInputs<Det> mTrackletInputs;
   SliceObserver mSliceObserver;
   IterationObserver mIterationObserver;
+  std::shared_ptr<const TrackSelectionModel> mTrackSelectionModel;
   std::shared_ptr<BoundedMemoryResource> mMemoryPool;
   Scratch mScratch;
   /// The one arena of the tracker's stages and loops, and of a vertexing
@@ -1630,11 +1644,11 @@ class Tracker
   CpuStage<TrackletT> mTrackletStage;
   CpuStage<TripletT> mTripletStage;
   CpuStage<NeighbourT> mNeighbourStage;
-  CpuStage<SelectionRecordOf<kMaxClusters>::template RecordT> mRecordStage;
+  CpuStage<TrackSelectionRecordOf<kMaxClusters>::template RecordT> mRecordStage;
   RoadCount mRoads;
   std::array<MeasurementRange, kLayerCount> mRoadCores{}; ///< the slice's core as the road counting reads it, with a start-layer mask
   Records mRecords;
-  GlobalSelection<kMaxClusters> mSelection;
+  GlobalTrackSelection<kMaxClusters> mTrackSelection;
   TrackRefit<Det> mRefit;
   TrackStore<Det> mStore;
   OverlapPartners<Det> mPartners;
@@ -1667,12 +1681,12 @@ class Tracker
   BoundedVector<std::uint32_t> mOccupancyUpper;
   std::array<Scalar, static_cast<std::size_t>(Detector<Det>::nLayers)> mOccupancyArea{};
   BoundedVector<std::uint8_t> mUsed;
-  BoundedVector<std::uint8_t> mUsedBeforeSelection; ///< the mask as the selection found it (`dropTracks`)
-  BoundedVector<Index> mKeptTracks;                 ///< `dropTracks`' kept tracks
-  TrackRefit<Det>::Tracks mDropScratch;             ///< `dropTracks`' moved tracks
-  BoundedVector<Index> mChangedTracks;              ///< `TrackStore::recommitChanged`'s scratch
-  BoundedVector<std::uint32_t> mPartnerCandidates;  ///< the iteration's earlier tracks changed, then its own: the overlap partners' candidates
-  BoundedVector<PartnerClaim> mClaims;              ///< the run's overlap partners, ordered by track
+  BoundedVector<std::uint8_t> mUsedBeforeTrackSelection; ///< the mask as the selection found it (`dropTracks`)
+  BoundedVector<Index> mKeptTracks;                      ///< `dropTracks`' kept tracks
+  TrackRefit<Det>::Tracks mDropScratch;                  ///< `dropTracks`' moved tracks
+  BoundedVector<Index> mChangedTracks;                   ///< `TrackStore::recommitChanged`'s scratch
+  BoundedVector<std::uint32_t> mPartnerCandidates;       ///< the iteration's earlier tracks changed, then its own: the overlap partners' candidates
+  BoundedVector<PartnerClaim> mClaims;                   ///< the run's overlap partners, ordered by track
   const TrackingGeometry<Det>* mGeometry = nullptr;
   Propagator mPropagator;
   profile::Trace* mTrace = nullptr;
