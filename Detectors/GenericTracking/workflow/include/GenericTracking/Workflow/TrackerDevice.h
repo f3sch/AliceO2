@@ -259,7 +259,7 @@ template <DetectorLayout Det>
 class GPURecoTrackingOf final : public GPURecoTracking
 {
  public:
-  using RunConditions = Conditions<Det, false, ConditionsHolder::kGPUReco>;
+  using RunConditions = Conditions<Det, ConditionsHolder::kGPUReco>;
 
   /// No native seeds: the seeding vertices, where an iteration needs them, are
   /// the seeding vertexer's.

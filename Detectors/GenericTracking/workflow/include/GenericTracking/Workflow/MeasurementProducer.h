@@ -99,7 +99,7 @@ class MeasurementProducerTask : public o2::framework::Task
  public:
   using Selection = FrameSelectionOf<Det>::type;
 
-  MeasurementProducerTask(std::shared_ptr<Conditions<Det, true>> conditions, bool testsShapes) : mConditions(std::move(conditions)), mTestsShapes(testsShapes) {}
+  MeasurementProducerTask(std::shared_ptr<Conditions<Det>> conditions, bool testsShapes) : mConditions(std::move(conditions)), mTestsShapes(testsShapes) {}
 
   void init(o2::framework::InitContext& ic) final
   {
@@ -146,10 +146,8 @@ class MeasurementProducerTask : public o2::framework::Task
     if (!mGrid || beamLine != mBeamLine) {
       mBeamLine = beamLine;
       LOGP(info, "the beam line, subtracted from every measurement's x and y: {}", describe(mBeamLine));
-      const auto* lut = mConditions->materialLut();
-      if (lut == nullptr) {
-        throw std::runtime_error(std::format("{}: no material LUT from the CCDB ({})", Det::name, materialLutPath<Det>()));
-      }
+      // For the link material alone: gone with this block.
+      const auto lut = takeMaterialLut<Det>(pc);
       // The link material, filled in the message its consumers read: one
       // block, sent again every timeframe until the beam line changes.
       auto message = pc.outputs().template makeVector<LinkMaterial<Det>>(linkMaterialOutput());
@@ -324,7 +322,7 @@ class MeasurementProducerTask : public o2::framework::Task
   std::optional<GridGeometry<Det>> mGrid;                             ///< the grid's layout, derived from the configuration and mBeamLine
   std::optional<o2::framework::DataAllocator::CacheId> mLinkMaterial; ///< the link material's message for mBeamLine, in DPL's cache
   std::vector<FrameTiming> mFrames;                                   ///< each layer's readout frames, from the conditions
-  std::shared_ptr<Conditions<Det, true>> mConditions;                 ///< the run's field, geometry, frames and material LUT (Conditions.h)
+  std::shared_ptr<Conditions<Det>> mConditions;                       ///< the run's field, geometry and frames (Conditions.h)
   bool mTestsShapes = false;                                          ///< whether a pass tests the cluster shapes, which takes the detector's band
   const ClusterShapeBand* mShapeBand = nullptr;                       ///< the CCDB cache's, with a pass that tests the shapes
 };
@@ -344,7 +342,8 @@ o2::framework::DataProcessorSpec getMeasurementProducerSpec()
   static_assert(std::is_trivially_copyable_v<LinkMaterial<Det>>, "shipped as it is");
 
   std::vector<InputSpec> inputs{InputSpec{"clusters", gDataOrigin, description<Det>(kClusters), 0, Lifetime::Timeframe}};
-  const auto conditions = std::make_shared<Conditions<Det, true>>(inputs);
+  const auto conditions = std::make_shared<Conditions<Det>>(inputs);
+  inputs.push_back(materialLutInput<Det>());
   if constexpr (Conditions<Det>::kMeanVertex) {
     inputs.emplace_back("meanVertex", "GLO", "MEANVERTEX", 0, Lifetime::Condition, ccdbParamSpec("GLO/Calib/MeanVertex", {}, 1));
   }
