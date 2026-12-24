@@ -393,6 +393,10 @@ class TrackingInterface
     }
     mPass.emplace(mSeedingVertexing->find(frame, bounds, frame.grid().geometry().blocksPerSlice(param.sliceWidthPS), keepClaims));
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    // The result is a copy: the pass's storage goes back to the pool before
+    // the tracking takes its own.
+    mSeedingVertexing->endTimeframe();
+    mVertexFrame = nullptr;
     if (mPass->status != StageStatus::kComplete) {
       return {.seeds = {}, .pass = &*mPass, .seconds = seconds, .dropped = dropOrFail(mPass->status, "the seeding-vertex pass")};
     }
@@ -426,7 +430,8 @@ class TrackingInterface
     return tracked;
   }
 
-  /// The end of the timeframe: what began, the seeding vertexer's and the tracker's
+  /// The end of the timeframe: what began, the seeding vertexer's (on the host
+  /// `vertices` has released it, unless the vertexer threw) and the tracker's
   /// storage, back to the pool, the staging learnt. Its results are invalid
   /// after.
   void endTimeframe() noexcept
@@ -677,7 +682,7 @@ class TrackingInterface
   std::vector<TrackRow> mDeviceLegs;    ///< the device's looper legs (`DeviceTracker::downloadLooperLegs`)
   Device::TimeframeReport mDeviceReport;
   bool mDeviceTimeframe = false;       ///< the device holds a timeframe
-  const Frame* mVertexFrame = nullptr; ///< the seeding vertexer's this timeframe; null where it did not run
+  const Frame* mVertexFrame = nullptr; ///< the one the seeding vertexer's storage is held for; null where none is
   bool mTracked = false;               ///< the tracker ran this timeframe
   std::uint32_t mDropped = 0U;
   std::size_t mLastArenaPeak = 0U;
