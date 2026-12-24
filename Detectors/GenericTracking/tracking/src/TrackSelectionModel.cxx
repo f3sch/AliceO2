@@ -24,7 +24,9 @@
 #include <onnxruntime_session_options_config_keys.h>
 
 #include <algorithm>
+#include <array>
 #include <cfenv>
+#include <charconv>
 #include <cstdint>
 #include <format>
 #include <memory>
@@ -32,7 +34,9 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace o2::gtrk
@@ -68,38 +72,58 @@ void startSession(o2::ml::OrtModel& model, std::span<const char> onnx)
   model.initSessionFromBuffer(onnx.data(), onnx.size());
 }
 
-/// Throws unless \a model takes \a nInputs values per record and gives one, for
-/// any number of records: of an output of a fixed size `inference` would read
-/// as many values as there are records.
-void requireShape(const o2::ml::OrtModel& model, std::uint32_t nInputs)
+/// Throws unless \a model, \a name, takes \a nInputs floats per record and gives one, for
+/// any number of records.
+void requireShape(o2::ml::OrtModel& model, std::uint32_t nInputs, std::string_view name = "track selection")
 {
   const auto takes = [](const std::vector<std::vector<std::int64_t>>& nodes, std::int64_t width) { return nodes.size() == 1U && nodes[0].size() == 2U && nodes[0][0] == kAnySize && nodes[0][1] == width; };
-  if (!takes(model.getNumInputNodes(), std::int64_t{nInputs}) || !takes(model.getNumOutputNodes(), 1)) {
-    throw std::runtime_error(std::format("the track selection model: not one input of {} values per record and one output of one, for any number of records", nInputs));
+  const auto floats = [](const Ort::TypeInfo& type) { return type.GetTensorTypeAndShapeInfo().GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT; };
+  if (!takes(model.getNumInputNodes(), std::int64_t{nInputs}) || !takes(model.getNumOutputNodes(), 1) || !floats(model.getSession()->GetInputTypeInfo(0)) || !floats(model.getSession()->GetOutputTypeInfo(0))) {
+    throw std::runtime_error(std::format("the {} model: not one input of {} floats per record and one output of one, for any number of records", name, nInputs));
   }
 }
 
 class OnnxTrackSelectionModel final : public TrackSelectionModel
 {
  public:
-  OnnxTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs)
+  OnnxTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs, std::string_view name = "track selection")
   {
     // One thread per call: the caller spreads the records over its own threads.
     mModel.init({{"model-path", kNoPath}, {"device-type", "CPU"}, {"intra-op-num-threads", "1"}, {"inter-op-num-threads", "1"}, {"enable-optimizations", "99"}, {"logging-level", "2"}});
     startSession(mModel, onnx);
-    requireShape(mModel, nInputs);
+    requireShape(mModel, nInputs, name);
+    const Ort::AllocatorWithDefaultOptions allocator;
+    mInput = mModel.getSession()->GetInputNameAllocated(0, allocator).get();
+    mOutput = mModel.getSession()->GetOutputNameAllocated(0, allocator).get();
+  }
+
+  /// What the file's metadata hold under \a key; empty where they do not.
+  [[nodiscard]] std::string metadata(const char* key) const
+  {
+    const Ort::AllocatorWithDefaultOptions allocator;
+    const auto value = mModel.getSession()->GetModelMetadata().LookupCustomMetadataMapAllocated(key, allocator);
+    return value ? std::string{value.get()} : std::string{};
   }
 
   void score(std::vector<float>& inputs, std::span<float> scores) const final
   {
-    const auto output = mModel.inference<float, float>(inputs);
-    std::ranges::copy(output, scores.begin());
+    const auto records = static_cast<std::int64_t>(scores.size());
+    const std::array<std::int64_t, 2> inputShape{records, static_cast<std::int64_t>(inputs.size() / scores.size())};
+    const std::array<std::int64_t, 2> scoreShape{records, 1};
+    // The session writes into the scores, and throws where the model gives
+    // another number of them.
+    const auto input = Ort::Value::CreateTensor<float>(*mModel.getMemoryInfo(), inputs.data(), inputs.size(), inputShape.data(), inputShape.size());
+    auto output = Ort::Value::CreateTensor<float>(*mModel.getMemoryInfo(), scores.data(), scores.size(), scoreShape.data(), scoreShape.size());
+    const char* const inputName = mInput.c_str();
+    const char* const outputName = mOutput.c_str();
+    mModel.getSession()->Run(Ort::RunOptions{nullptr}, &inputName, &input, 1U, &outputName, &output, 1U);
   }
 
  private:
-  // `inference` on a vector runs the session on tensors of its own and changes
-  // nothing in the model, but is not declared const.
+  // A run changes nothing in the session, but OrtModel gives it to no const.
   mutable o2::ml::OrtModel mModel;
+  std::string mInput;
+  std::string mOutput;
 };
 
 class CUDATrackSelectionModel final : public DeviceTrackSelectionModel
@@ -168,6 +192,44 @@ std::shared_ptr<const TrackSelectionModel> loadTrackSelectionModel(std::span<con
   } catch (const Ort::Exception& error) {
     throw std::runtime_error(std::format("the track selection model: {}", error.what()));
   }
+}
+
+std::shared_ptr<const ClusterJudgeModels> loadClusterJudgeModels(const ClusterJudgeFiles& files, std::uint32_t nClusterInputs, std::uint32_t nTrackInputs, bool inactiveLayers)
+{
+  std::string set;
+  const auto load = [&](ClusterJudgeRole which, std::uint32_t nInputs) {
+    const auto& onnx = files[static_cast<std::size_t>(which)];
+    const auto role = clusterJudgeRoleName(which);
+    const auto name = std::format("cluster judge's {}", role);
+    if (onnx.empty()) {
+      throw std::runtime_error(std::format("no {} model", name));
+    }
+    try {
+      auto model = std::make_shared<const OnnxTrackSelectionModel>(onnx, nInputs, name);
+      if (const auto found = model->metadata("role"); found != role) {
+        throw std::runtime_error(std::format("the {} model: its file says role \"{}\"", name, found));
+      }
+      const auto own = model->metadata("set");
+      if (own.empty() || (!set.empty() && own != set)) {
+        throw std::runtime_error(std::format("the {} model: trained in the set \"{}\", the others in \"{}\"", name, own, set));
+      }
+      set = own;
+      const auto text = model->metadata("cut");
+      float cut = 0.F;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), cut);
+      if (error != std::errc{} || end != text.data() + text.size() || !(cut > 0.F && cut < 1.F)) {
+        throw std::runtime_error(std::format("the {} model: the cut \"{}\" in its file is not between 0 and 1", name, text));
+      }
+      return CutModel{.model = std::move(model), .cut = cut};
+    } catch (const Ort::Exception& failed) {
+      throw std::runtime_error(std::format("the {} model: {}", name, failed.what()));
+    }
+  };
+  ClusterJudgeModels models{.clusters = load(ClusterJudgeRole::kClusters, nClusterInputs), .tracks = load(ClusterJudgeRole::kTracks, nTrackInputs), .inactiveRows = {}};
+  if (inactiveLayers) {
+    models.inactiveRows = load(ClusterJudgeRole::kInactiveRows, nClusterInputs);
+  }
+  return std::make_shared<const ClusterJudgeModels>(std::move(models));
 }
 
 std::unique_ptr<DeviceTrackSelectionModel> loadDeviceTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs, std::string_view backend, std::int32_t device)

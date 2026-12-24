@@ -662,15 +662,15 @@ class InactiveRows
 
   /// The last run's tracks that took a row, ascending.
   [[nodiscard]] std::span<const std::uint32_t> changed() const { return mChanged; }
-  /// The rows they took, by track; \a candidates the last run's.
-  [[nodiscard]] std::vector<TrackRow> taken(std::span<const std::uint32_t> candidates) const
+  /// The rows they took into \a rows, by track; \a candidates the last run's.
+  /// Allocates in the pool: the caller's to guard.
+  void taken(std::span<const std::uint32_t> candidates, BoundedVector<TrackRow>& rows) const
   {
-    std::vector<TrackRow> rows;
-    for (std::size_t i = 0; i < mChanged.size(); ++i) {
-      rows.push_back({.track = candidates[mOrder[i]], .row = mChoices[mOrder[i]].row});
+    resizeBoundedVector(rows, mChanged.size(), mMemoryPool.get());
+    for (std::uint32_t i = 0; i < rows.size(); ++i) {
+      rows[i] = {.track = candidates[mOrder[i]], .row = mChoices[mOrder[i]].row};
     }
     std::ranges::sort(rows);
-    return rows;
   }
 
  private:

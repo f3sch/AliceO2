@@ -38,8 +38,8 @@
 #include "GenericTracking/Workflow/GeometryProvider.h"
 #include "GenericTracking/Workflow/GridConfig.h"
 #include "GenericTracking/Workflow/MaterialLUT.h"
+#include "GenericTracking/Workflow/ModelConditions.h"
 #include "GenericTracking/Workflow/RecoParam.h"
-#include "GenericTracking/Workflow/TrackSelectionModelCondition.h"
 #include "GenericTracking/Workflow/TrackingInterface.h"
 #include "GenericTracking/Study/Alice/Hits.h"
 #include "GenericTracking/Study/HostScoredTrackSelection.h"
@@ -54,6 +54,7 @@
 #include "GenericTracking/Study/TruthStudies.h"
 #include "GenericTracking/Study/Validation.h"
 
+#include "ClusterJudgeStudy.h"
 #include "CompleteAnatomy.h"
 #include "FitInputs.h"
 #include "FollowAnatomy.h"
@@ -177,15 +178,7 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   std::string followedTracks;           ///< --followed-tracks
   bool trimVersions = false;            ///< --trim-versions
   std::vector<std::string> judgeModels; ///< --judge-models
-  std::string clusterJudge;             ///< --cluster-judge
-  std::string clusterJudgeTof;          ///< --cluster-judge-tof
-  float clusterJudgeCut = 0.88F;        ///< --cluster-judge-cut
-  float clusterJudgeTofCut = 0.88F;     ///< --cluster-judge-tof-cut
-  bool clusterJudgeRelease = false;     ///< --cluster-judge-release
   std::string clusterJudgeTofRows;      ///< --cluster-judge-tof-rows
-  std::string followedTrackModel;       ///< --followed-track-model
-  float followedTrackCut = 0.5F;        ///< --followed-track-cut
-  bool unrestrictedTrim = false;        ///< --unrestricted-trim
   bool hostScores = false;              ///< --track-selection-model-on-host
   std::string fakesOut;                 ///< --fakes-out
   std::string recordFates;              ///< --record-fates
@@ -720,7 +713,7 @@ std::uint64_t checkpointFrame(const TimeFrame<Det>& frame)
 }
 
 /// Its conditions' fingerprint: \a beamLine, \a vertices, \a blocksPerSlice and
-/// the track selection model's digest \a model, 0 without one.
+/// the trained models' digest \a model, 0 without one.
 inline std::uint64_t checkpointConditions(const BeamLine& beamLine, std::span<const SeedingVertex> vertices, std::int32_t blocksPerSlice, std::uint64_t model)
 {
   Digest digest;
@@ -808,7 +801,7 @@ Checkpoint readCheckpoint(const std::string& path, std::span<const IterationSett
     throw std::runtime_error(std::format("{} has {} bytes, its header promises {}", path, std::filesystem::file_size(path), bytes));
   }
   if (header.frame != frame || header.conditions != conditions) {
-    throw std::runtime_error(path + " was saved on another frame or with other conditions (beam line, vertices, slicing, track selection model)");
+    throw std::runtime_error(path + " was saved on another frame or with other conditions (beam line, vertices, slicing, trained models)");
   }
   if (header.iterations > settings.size()) {
     throw std::runtime_error(std::format("{} holds {} iterations, the configuration has {}", path, header.iterations, settings.size()));
@@ -2147,16 +2140,18 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   }
   // The model that scores the selections, the workflow's condition; with a
   // GPU backend the host's too where the host scores.
-  std::uint64_t modelDigest = 0U;
-  if (!param.trackSelectionModel.empty()) {
-    const auto* object = ccdb.get<o2::tpc::ORTRootSerializer>(param.trackSelectionModel);
+  Digest modelDigests;
+  const auto modelAt = [&](const std::string& path) {
+    const auto* object = ccdb.get<o2::tpc::ORTRootSerializer>(path);
     if (object == nullptr) {
-      throw std::runtime_error(std::format("no {} at {}", param.trackSelectionModel, options.ccdbUrl));
+      throw std::runtime_error(std::format("no {} at {}", path, options.ccdbUrl));
     }
     const auto onnx = workflow::onnxOf(*object);
-    Digest digest;
-    digest.column(onnx);
-    modelDigest = digest.result();
+    modelDigests.column(onnx);
+    return onnx;
+  };
+  if (!param.trackSelectionModel.empty()) {
+    const auto onnx = modelAt(param.trackSelectionModel);
     if (!options.hostScores) {
       interface.loadTrackSelectionModel(onnx);
     }
@@ -2168,6 +2163,16 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
       }
     }
   }
+  // The cluster judge's, likewise.
+  if (!param.clusterJudge.empty()) {
+    for (const auto role : {ClusterJudgeRole::kClusters, ClusterJudgeRole::kTracks, ClusterJudgeRole::kInactiveRows}) {
+      if (role != ClusterJudgeRole::kInactiveRows || Detector<Det>::inactiveLayers != 0U) {
+        interface.setClusterJudgeFile(role, modelAt(workflow::clusterJudgePath(param.clusterJudge, role)));
+      }
+    }
+    interface.loadClusterJudge();
+  }
+  const std::uint64_t modelDigest = param.trackSelectionModel.empty() && param.clusterJudge.empty() ? 0U : modelDigests.result();
   interface.configure({workflow::nominalBzKiloGauss(), input.depths, material}, {input.beamLine, geometry, {}, {}});
   auto& tracker = interface.tracker();
   const auto& pool = interface.pool();
@@ -2408,10 +2413,9 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   if (options.verticesOnly && (!truth || device || !param.seedingVertexer)) {
     throw std::runtime_error("--seeding-vertices-only needs the MC truth, the host and GTRKReco<DET>.seedingVertexer");
   }
-  if (device && (!options.followedTracks.empty() || !options.followedTrackModel.empty())) {
-    throw std::runtime_error("--followed-tracks and --followed-track-model run on the host");
+  if (device && !options.followedTracks.empty()) {
+    throw std::runtime_error("--followed-tracks runs on the host");
   }
-  tracker.setUnrestrictedTrim(options.unrestrictedTrim);
   const auto readModel = [](const std::string& path) {
     std::ifstream file(path, std::ios::binary);
     std::vector<char> onnx{std::istreambuf_iterator<char>{file}, {}};
@@ -2423,6 +2427,10 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   if (!options.judgeModels.empty() && options.followedTracks.empty()) {
     throw std::runtime_error("--judge-models needs --followed-tracks");
   }
+  // Before a recorder opens its files.
+  if (!options.resumeState.empty() && (!options.followedTracks.empty() || !options.clusterJudgeTofRows.empty() || !options.trackSelectionCandidates.empty() || !options.legsOut.empty())) {
+    throw std::runtime_error("--resume-state would leave the saved iterations out of --followed-tracks, --cluster-judge-tof-rows, --track-selection-candidates and --legs-out");
+  }
   std::optional<study::FollowedTrackStudy<Det>> followedTrackStudy;
   if (!options.followedTracks.empty()) {
     if (!truth) {
@@ -2430,33 +2438,21 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     }
     std::vector<study::Judge> judges;
     for (const auto& path : options.judgeModels) {
-      judges.push_back({.name = std::filesystem::path{path}.stem().string(), .model = loadTrackSelectionModel(readModel(path), study::kNJudgeInputs<Det>)});
+      judges.push_back({.name = std::filesystem::path{path}.stem().string(), .model = loadTrackSelectionModel(readModel(path), kNClusterJudgeInputs<Det>)});
     }
     tracker.observeFollowedInputs(true);
     tracker.observeTrimVersions(options.trimVersions || !judges.empty());
     followedTrackStudy.emplace(options.followedTracks, *truth, comparison, options.trimVersions, std::move(judges));
   }
-  if (!options.followedTrackModel.empty()) {
-    tracker.setFollowedTrackModel(loadTrackSelectionModel(readModel(options.followedTrackModel), kNFollowedTrackInputs<Det> + (options.clusterJudge.empty() ? 0U : kNTrackDoubts)), options.followedTrackCut);
+  if (!param.clusterJudge.empty() && (options.completeAnatomy || options.funnel || !options.followSteps.empty() || options.followStops)) {
+    throw std::runtime_error("--complete-anatomy, --funnel, --follow-steps and --follow-stops replay the follow and its trim: not with GTRKReco<DET>.clusterJudge");
   }
-  std::shared_ptr<study::ChainJudge<Det>> clusterJudge;
-  if (options.clusterJudge.empty() && !options.clusterJudgeTof.empty()) {
-    throw std::runtime_error("--cluster-judge-tof needs --cluster-judge");
-  }
-  if (!options.clusterJudge.empty()) {
-    if (device || options.followedTrackModel.empty()) {
-      throw std::runtime_error("--cluster-judge runs on the host and needs --followed-track-model");
+  if (!options.clusterJudgeTofRows.empty()) {
+    if (param.clusterJudge.empty() || Detector<Det>::inactiveLayers == 0U || !truth || options.repeat != 1U) {
+      throw std::runtime_error("--cluster-judge-tof-rows writes one run of a detector with inactive layers: GTRKReco<DET>.clusterJudge, the MC truth and -n 1");
     }
-    if (options.completeAnatomy || options.funnel || !options.followSteps.empty() || options.followStops) {
-      throw std::runtime_error("--complete-anatomy, --funnel, --follow-steps and --follow-stops replay the follow and its trim: not with --cluster-judge");
-    }
-    if (!options.clusterJudgeTofRows.empty() && options.repeat != 1U) {
-      throw std::runtime_error("--cluster-judge-tof-rows writes one run: -n 1");
-    }
-    const auto judgeModel = loadTrackSelectionModel(readModel(options.clusterJudge), study::kNJudgeInputs<Det>);
-    const auto tofModel = options.clusterJudgeTof.empty() ? judgeModel : loadTrackSelectionModel(readModel(options.clusterJudgeTof), study::kNJudgeInputs<Det>);
-    clusterJudge = std::make_shared<study::ChainJudge<Det>>(judgeModel, tofModel, options.clusterJudgeCut, options.clusterJudgeTofCut, static_cast<std::uint32_t>(comparison.minLayers), truth ? &*truth : nullptr, options.clusterJudgeTofRows);
-    tracker.setRowJudge(clusterJudge, options.clusterJudgeRelease);
+    const auto recorder = std::make_shared<study::JudgedRowRecorder<Det>>(options.clusterJudgeTofRows, *truth);
+    tracker.setJudgedRowObserver([recorder](const cluster_judge::JudgedInactiveRow<Det>& judged) { (*recorder)(judged); });
   }
   std::optional<study::TrackSelectionStudy<Det>> trackSelectionStudy;
   if (!options.trackSelectionCandidates.empty()) {
@@ -2727,7 +2723,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   }
   const auto checkpointConditionsOf = [&](std::span<const SeedingVertex> vertices) { return checkpointConditions(input.beamLine, vertices, blocksPerSlice, modelDigest); };
   std::optional<typename Controller::Checkpoint> resumeFrom;
-  if (!options.resumeState.empty() && (device || kWorkCounters || options.funnel || completeAnatomy || studies.active() || seedingReal || options.digestStages || !options.fitInputs.empty() || options.vertexStudy || options.verticesOnly || trackSelectionStudy)) {
+  if (!options.resumeState.empty() && (device || kWorkCounters || options.funnel || completeAnatomy || studies.active() || seedingReal || options.digestStages || !options.fitInputs.empty() || options.vertexStudy || options.verticesOnly)) {
     throw std::runtime_error("--resume-state runs the host tracker without observers");
   }
   // Clusters taken before the run, by their cluster
@@ -3042,9 +3038,6 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     }
     if (result.matches != 0U) {
       std::cout << std::format("inactive layers' rows matched after the last iteration: {}\n", result.matches);
-    }
-    if (clusterJudge) {
-      std::cout << clusterJudge->report() << '\n';
     }
     if (!options.tracksOut.empty() && last) {
       writeTracks<Det>(options.tracksOut, *result.store, frame);

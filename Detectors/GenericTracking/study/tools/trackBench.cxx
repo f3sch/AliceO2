@@ -67,7 +67,7 @@ static std::int32_t run(std::int32_t argc, char** argv)
     ("detector,d", bpo::value(&options.detector)->required(), "its, its3, mft, trk or trktof: the ITS, ITS3, the MFT, ALICE 3's barrel on O2's clusters, or with its TOF layers") //
     ("ccdb-url", bpo::value(&options.ccdbUrl)->default_value(o2::base::NameConf::getCCDBServer()),
      "the conditions' CCDB, e.g. file://<sample>/ccdb for its snapshots: the aligned geometry (GLO/Config/GeometryAligned), the field (GLO/Config/GRPMagField, not "
-     "for trk) and the material LUT (ITS/Param/MatLUT, MFT/Param/MatLUT, TRK/Param/MatLUT, for trktof TRK/Param/MatLUTTOF), the sink's conditions; the track selection model at GTRKReco<DET>.trackSelectionModel, if set") //
+     "for trk) and the material LUT (ITS/Param/MatLUT, MFT/Param/MatLUT, TRK/Param/MatLUT, for trktof TRK/Param/MatLUTTOF), the sink's conditions; the track selection model at GTRKReco<DET>.trackSelectionModel and the cluster judge's in GTRKReco<DET>.clusterJudge, if set") //
     ("input,i", bpo::value(&options.input)->default_value("tracking-input.bin"),
      "the sink's --dump-tracking-input file")                                                                                                          //
     ("truth", bpo::value(&options.truth)->default_value(""), "its MC truth; <input>.truth if empty and that exists")                                   //
@@ -245,20 +245,8 @@ static std::int32_t run(std::int32_t argc, char** argv)
     ("judge-models", bpo::value(&options.judgeModels)->multitoken(),
      "with --followed-tracks: ONNX models that give the chance of each cluster of a track; every track the follow left is shortened by each, its least likely cluster "
      "dropped and the rest fitted and judged again, all steps into <this>-<the model's name>-steps*") //
-    ("cluster-judge", bpo::value(&options.clusterJudge)->default_value(""),
-     "with --followed-track-model: an ONNX model that gives the chance of each cluster of a track, in place of the follow's trim: a track's least likely cluster is dropped "
-     "while it is below --cluster-judge-cut, the rest fitted and judged again; an inactive layer's row matched later stays from --cluster-judge-tof-cut on (study/tools/ClusterJudge.h)")   //
-    ("cluster-judge-tof", bpo::value(&options.clusterJudgeTof)->default_value(""), "with --cluster-judge: another network of the same inputs for an inactive layer's row matched later")    //
-    ("cluster-judge-cut", bpo::value(&options.clusterJudgeCut)->default_value(0.88F), "with --cluster-judge")                                                                               //
-    ("cluster-judge-tof-cut", bpo::value(&options.clusterJudgeTofCut)->default_value(0.88F), "with --cluster-judge")                                                                        //
-    ("cluster-judge-release", bpo::bool_switch(&options.clusterJudgeRelease), "with --cluster-judge: the clusters it drops are free for the later iterations; without, no track gets them") //
     ("cluster-judge-tof-rows", bpo::value(&options.clusterJudgeTofRows)->default_value(""),
-     "with --cluster-judge and the MC truth: the inactive layers' rows it judged after their matching, their chance and truth into <this>.bin, what the model read into <this>.f32") //
-    ("followed-track-model", bpo::value(&options.followedTrackModel)->default_value(""),
-     "an ONNX model that scores every track after the follow; a track is kept from the score --followed-track-cut on, the length after the follow and the pT floors are not read; "
-     "with --cluster-judge it reads what the judge found too (TrackDoubts, RowJudge.h)")                                                                   //
-    ("followed-track-cut", bpo::value(&options.followedTrackCut)->default_value(0.5F), "with --followed-track-model: the score a track is kept from")      //
-    ("unrestricted-trim", bpo::bool_switch(&options.unrestrictedTrim), "the follow's trim does not ask for the length after the follow and the pT floors") //
+     "with GTRKReco<DET>.clusterJudge and the MC truth: the inactive layers' rows it judged after their matching, their chance and truth into <this>.bin, what the model read into <this>.f32") //
     ("track-selection-model-on-host", bpo::bool_switch(&options.hostScores),
      "GTRKReco<DET>.trackSelectionModel with a GPU backend: the host scores the device's records, equal inputs then have equal scores on every backend") //
     ("join-study", bpo::value(&options.joinStudy)->default_value(""),

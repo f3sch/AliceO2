@@ -22,6 +22,7 @@
 #define BOOST_TEST_MODULE Test GTRK inactive layers
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Base/Geometry.h"
+#include "GenericTracking/Tracking/ClusterJudge.h"
 #include "GenericTracking/Tracking/CpuBackend.h"
 #include "GenericTracking/Tracking/Follow.h"
 #include "GenericTracking/Tracking/InactiveRows.h"
@@ -283,6 +284,72 @@ BOOST_AUTO_TEST_CASE(TheTrackHoldsItsOutwardRowsInPathOrderAndOwnsThem)
     // The follow owns the rows it adds; the road's are the selection's.
     const bool added = layer == 6U || layer == 7U;
     BOOST_TEST(used[fixture.row(layer)] == (added ? kExclusive : kFree));
+  }
+}
+
+/// The judge on the inactive layers' rows (ClusterJudge.h): the unlikely one is
+/// taken out of the track and free, the other stays and is used; and so after
+/// the last iteration, where a row outside the track's time box is refused
+/// without the model.
+BOOST_AUTO_TEST_CASE(TheJudgeRefusesAnUnlikelyInactiveRow)
+{
+  // Layer 3's cluster is unlikely.
+  class Model final : public TrackSelectionModel
+  {
+   public:
+    void score(std::vector<float>& inputs, std::span<float> scores) const final
+    {
+      for (std::uint32_t i = 0; i < scores.size(); ++i) {
+        scores[i] = inputs[(i * kNClusterJudgeInputs<Det>)+kNFollowedTrackInputs<Det> + cluster_judge::kNClusterValues + 3U] > 0.5F ? 0.1F : 0.9F;
+      }
+      ++calls;
+    }
+    mutable std::uint32_t calls = 0U;
+  };
+  const auto hits = helixHits(0.42, 0.025, 1.8);
+  BOOST_REQUIRE(hits.size() == kLayers);
+  const auto parameters = followParameters();
+  const auto pool = std::make_shared<BoundedMemoryResource>();
+  ClusterJudge<Det> judge;
+  judge.setMemoryPool(pool);
+  const auto model = std::make_shared<const Model>();
+  const ClusterJudgeModels models{.clusters = {}, .tracks = {}, .inactiveRows = {.model = model, .cut = 0.5F}};
+  // Layer 7's row in time with the others, then not.
+  for (const bool inTime : {true, false}) {
+    const Fixture fixture{hits, 20., test::toyGridParameters(), [&](const Hit& hit) { return TimeEstPS{.start = hit.point.layer == 7 && !inTime ? 0U : 5'000U, .width = 4'000U}; }};
+    const HeldOccupancy<Det> occupancy{*fixture.frame, trackingGeometry()};
+    const auto widths = frameBounds(*fixture.frame).widthPS;
+    const std::vector<std::uint8_t> free(fixture.frame->size(), kFree);
+    std::vector<std::uint8_t> used(fixture.frame->size(), kExclusive);
+    const cluster_judge::Judging<Det> in{.parameters = &parameters, .frame = fixture.frame.get(), .geometry = &trackingGeometry(), .propagator = Propagator{}, .used = used.data(), .allFree = free.data(), .maxCandidateWidthPS = widths.data(), .cells = toybarrel8::toyCells<Det>().view(), .occupancy = occupancy.view()};
+    if (inTime) {
+      auto tracks = fittedTrack(fixture, {0, 1, 2, 3, 4, 5, 6, 7}, pool);
+      const auto takeOut = [&](std::uint32_t layer) {
+        const std::array<TrackRow, 1> taken{{{.track = 0U, .row = fixture.row(layer)}}};
+        std::uint32_t out = 0U;
+        BOOST_REQUIRE(judge.takeOut(SerialForEach{}, in, models, 0U, tracks, taken, used, out) == StageStatus::kComplete);
+        return out;
+      };
+      BOOST_TEST(takeOut(7U) == 0U);
+      BOOST_TEST(used[fixture.row(7)] == kExclusive);
+      BOOST_TEST(takeOut(3U) == 1U);
+      BOOST_TEST(used[fixture.row(3)] == kFree);
+      BOOST_TEST(static_cast<std::uint32_t>(tracks.view().count[0]) == kLayers - 1U);
+      BOOST_TEST(tracks.view().clusters[0].index[3] == fixture.row(4));
+      used[fixture.row(3)] = kExclusive;
+    }
+    const auto tracks = fittedTrack(fixture, {0, 1, 2}, pool);
+    const std::array<TrackRow, 2> matched{{{.track = 0U, .row = fixture.row(3)}, {.track = 0U, .row = fixture.row(7)}}};
+    BoundedVector<TrackRow> kept{pool.get()};
+    const auto calls = model->calls;
+    BOOST_REQUIRE(judge.refuse(SerialForEach{}, [&](std::uint32_t /*iteration*/) { return in; }, models, tracks, matched, used, kept) == StageStatus::kComplete);
+    BOOST_TEST(model->calls - calls == (inTime ? 2U : 1U));
+    BOOST_REQUIRE(kept.size() == (inTime ? 1U : 0U));
+    if (inTime) {
+      BOOST_TEST(kept.front().row == fixture.row(7));
+    }
+    BOOST_TEST(used[fixture.row(3)] == kFree);
+    BOOST_TEST(used[fixture.row(7)] == (inTime ? kExclusive : kFree));
   }
 }
 

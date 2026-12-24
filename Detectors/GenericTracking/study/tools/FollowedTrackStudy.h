@@ -26,7 +26,7 @@
 ///        others, each fitted (`RepairRecord`, <prefix>-repairs.bin, the
 ///        inputs of both into <prefix>-repairs.f32); and for every version its
 ///        majority particle (<prefix>-versions.i64) and each of its clusters'
-///        evidence, one after the other (`ClusterEvidence`,
+///        evidence, one after the other (`RecordedCluster`,
 ///        <prefix>-clusters.bin). With `judges` (--judge-models), for each of
 ///        the networks NAME: every track before the trim judged and shortened
 ///        by it step by step (`judgeSteps`), the steps as `StepRecord`s into
@@ -43,8 +43,7 @@
 #include "GenericTracking/Tracking/Parallel.h"
 #include "GenericTracking/Tracking/RoadFit.h"
 
-#include "ClusterEvidence.h"
-#include "ClusterJudge.h"
+#include "ClusterJudgeStudy.h"
 #include "TrackSelectionStudy.h"
 
 #include <array>
@@ -267,12 +266,12 @@ class FollowedTrackStudy
     mRepairInputs << std::flush;
   }
 
-  [[nodiscard]] const ClusterEvidenceReader<Det>& readerOf(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
+  [[nodiscard]] const JudgingInputs<Det>& judgingInputs(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
-    if (!mReader) {
-      mReader = std::make_unique<ClusterEvidenceReader<Det>>(frame, geometry, propagator);
+    if (!mJudgingInputs) {
+      mJudgingInputs = std::make_unique<JudgingInputs<Det>>(frame, geometry, propagator);
     }
-    return *mReader;
+    return *mJudgingInputs;
   }
 
   /// Every track before the trim, shortened step by step by the network
@@ -283,65 +282,66 @@ class FollowedTrackStudy
     // No rule looked at drops a cluster more likely than this: a track whose
     // least likely one is above it ends its walk.
     constexpr float kMost = 0.98F;
-    constexpr std::uint32_t kBatch = 512U;
-    const auto& reader = readerOf(frame, geometry, propagator);
+    const auto in = judgingInputs(frame, geometry, propagator).judging(parameters, iteration.followUsed.data());
+    const CutModel model{.model = mJudges[judge].model, .cut = kMost};
     const auto& measurements = frame.measurements();
     const auto tracks = static_cast<std::uint32_t>(iteration.trimVersions.size());
     std::vector<std::vector<JudgedStep<Det>>> steps(tracks);
-    o2::gtrk::detail::parallelFor(arena, 0U, (tracks + kBatch - 1U) / kBatch, 1U, [&](std::uint32_t begin, std::uint32_t end) {
+    o2::gtrk::detail::parallelFor(arena, 0U, (tracks + cluster_judge::kBatch - 1U) / cluster_judge::kBatch, 1U, [&](std::uint32_t begin, std::uint32_t end) {
       for (std::uint32_t batch = begin; batch < end; ++batch) {
-        const std::uint32_t first = batch * kBatch;
-        const std::uint32_t last = std::min(first + kBatch, tracks);
-        std::vector<std::vector<JudgedStep<Det>>> walks;
+        const std::uint32_t first = batch * cluster_judge::kBatch;
+        const std::uint32_t last = std::min(first + cluster_judge::kBatch, tracks);
+        std::vector<cluster_judge::Walk<Det>> walks;
         std::vector<std::uint32_t> of;
         for (std::uint32_t at = first; at < last; ++at) {
           if (iteration.trimVersions[at].empty()) {
             continue;
           }
           const auto& whole = iteration.trimVersions[at].front();
-          JudgedStep<Det> step;
-          step.rows = whole.rows;
-          step.count = whole.count;
-          step.inward = whole.inward;
-          step.outward = whole.outward;
-          walks.push_back({step});
+          walks.push_back(cluster_judge::walkOf(cluster_judge::JudgedRows<Det>{.rows = whole.rows, .count = whole.count, .inward = whole.inward, .outward = whole.outward}));
           of.push_back(at);
         }
-        judgeSteps<Det>(reader, *mJudges[judge].model, parameters, iteration.followUsed.data(), frame, geometry, propagator, kMost, static_cast<std::uint32_t>(mSettings.minLayers), walks);
+        auto own = judgeSteps<Det>(in, model, std::span{walks});
         for (std::size_t i = 0; i < of.size(); ++i) {
-          steps[of[i]] = std::move(walks[i]);
+          steps[of[i]] = std::move(own[i]);
         }
       }
     });
     auto& [records, inputs, clusters] = mSteps[judge];
+    std::array<cluster_judge::ClusterEvidence, maxChainLayers<Det>> evidence{};
+    std::array<float, kNFollowedTrackInputs<Det>> trackInputs{};
     for (std::uint32_t at = 0; at < tracks; ++at) {
       for (std::uint32_t k = 0; k < steps[at].size(); ++k) {
-        auto& step = steps[at][k];
-        const std::span<const std::uint32_t> rows{step.rows.index, step.count};
+        const auto& step = steps[at][k];
+        const auto& track = step.track;
+        const std::span<const std::uint32_t> rows{track.rows.index, track.count};
         const auto good = goodParticle(mTruth->rows, rows);
         const auto majority = majorityParticle(mTruth->rows, rows);
         const bool hasParticle = majority.particle != kNoTrackParticle;
+        const auto fit = readEvidence<Det>(in, track, evidence.data());
+        followed_track::versionInputs<Det>(fit, track.rows, track.count, track.outward, track.inward, trackTimeBox(measurements, track.rows.index, track.count), frame, geometry, propagator, trackInputs.data());
+        const auto least = static_cast<std::uint32_t>(std::ranges::min_element(step.chance.begin(), step.chance.begin() + track.count) - step.chance.begin());
         StepRecord record{
           .good = good == kNoTrackParticle ? std::int64_t{-1} : static_cast<std::int64_t>(good),
           .majority = hasParticle ? static_cast<std::int64_t>(majority.particle) : std::int64_t{-1},
           .track = mTrack + at,
           .step = k,
-          .outward = step.outward,
-          .inward = step.inward,
-          .count = step.count,
-          .passes = step.passes,
-          .least = step.least,
-          .leastChance = step.chance[step.least],
-          .pt = step.pt,
+          .outward = track.outward,
+          .inward = track.inward,
+          .count = track.count,
+          .passes = step.passes ? 1U : 0U,
+          .least = least,
+          .leastChance = step.chance[least],
+          .pt = o2::gpu::CAMath::Abs(sinOf(fit.state.theta()) / fit.state.qOverP()),
         };
-        for (std::uint32_t i = 0; i < step.count; ++i) {
+        for (std::uint32_t i = 0; i < track.count; ++i) {
           record.layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[rows[i]]).layer);
           record.logChances += std::log(std::max(step.chance[i], std::numeric_limits<float>::min()));
-          step.evidence[i].right = hasParticle && mTruth->rows[rows[i]].carries(majority.particle) ? 1U : 0U;
+          const auto cluster = recorded(evidence[i], hasParticle && mTruth->rows[rows[i]].carries(majority.particle));
+          clusters.write(reinterpret_cast<const char*>(&cluster), sizeof(cluster));
         }
         records.write(reinterpret_cast<const char*>(&record), sizeof(record));
-        inputs.write(reinterpret_cast<const char*>(step.inputs.data()), static_cast<std::streamsize>(sizeof(step.inputs)));
-        clusters.write(reinterpret_cast<const char*>(step.evidence.data()), static_cast<std::streamsize>(step.count * sizeof(ClusterEvidence)));
+        inputs.write(reinterpret_cast<const char*>(trackInputs.data()), static_cast<std::streamsize>(sizeof(trackInputs)));
       }
     }
     records << std::flush;
@@ -353,7 +353,7 @@ class FollowedTrackStudy
   template <typename Observation>
   void writeClusters(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, o2::gtrk::detail::TaskArena& arena)
   {
-    const auto& reader = readerOf(frame, geometry, propagator);
+    const auto in = judgingInputs(frame, geometry, propagator).judging(parameters, iteration.followUsed.data());
     std::vector<const follow::TrimVersion<Det>*> versions;
     std::vector<std::size_t> first;
     std::size_t clusters = 0U;
@@ -365,25 +365,23 @@ class FollowedTrackStudy
       }
     }
     std::vector<std::int64_t> majorities(versions.size());
-    std::vector<ClusterEvidence> evidence(clusters);
+    std::vector<RecordedCluster> evidence(clusters);
     o2::gtrk::detail::parallelFor(arena, 0U, static_cast<std::uint32_t>(versions.size()), 64U, [&](std::uint32_t begin, std::uint32_t end) {
-      PassStates states;
+      std::array<cluster_judge::ClusterEvidence, maxChainLayers<Det>> found{};
       for (std::uint32_t at = begin; at < end; ++at) {
         const auto& version = *versions[at];
         const std::span<const std::uint32_t> rows{version.rows.index, version.count};
         const auto majority = majorityParticle(mTruth->rows, rows);
         const bool hasParticle = majority.particle != kNoTrackParticle;
         majorities[at] = hasParticle ? static_cast<std::int64_t>(majority.particle) : std::int64_t{-1};
-        const std::span<ClusterEvidence> own{evidence.data() + first[at], version.count};
-        static_cast<void>(reader.read(parameters, iteration.followUsed.data(), version.rows, version.count, states, own));
+        static_cast<void>(readEvidence<Det>(in, cluster_judge::JudgedRows<Det>{.rows = version.rows, .count = version.count, .inward = version.inward, .outward = version.outward}, found.data()));
         for (std::uint32_t i = 0; i < version.count; ++i) {
-          own[i].part = i < version.inward ? 1U : (i >= version.count - version.outward ? 2U : 0U);
-          own[i].right = hasParticle && mTruth->rows[rows[i]].carries(majority.particle) ? 1U : 0U;
+          evidence[first[at] + i] = recorded(found[i], hasParticle && mTruth->rows[rows[i]].carries(majority.particle));
         }
       }
     });
     mMajorities.write(reinterpret_cast<const char*>(majorities.data()), static_cast<std::streamsize>(majorities.size() * sizeof(std::int64_t)));
-    mClusters.write(reinterpret_cast<const char*>(evidence.data()), static_cast<std::streamsize>(evidence.size() * sizeof(ClusterEvidence)));
+    mClusters.write(reinterpret_cast<const char*>(evidence.data()), static_cast<std::streamsize>(evidence.size() * sizeof(RecordedCluster)));
     mMajorities << std::flush;
     mClusters << std::flush;
   }
@@ -433,7 +431,7 @@ class FollowedTrackStudy
       if (fit.status != PropagationStatus::kOk) {
         return 0U;
       }
-      follow::versionInputs<Det>(fit, rows[form], count[form], outward[form], inward[form], trackTimeBox(measurements, rows[form].index, count[form]), frame, geometry, propagator, inputs[form].data());
+      followed_track::versionInputs<Det>(fit, rows[form], count[form], outward[form], inward[form], trackTimeBox(measurements, rows[form].index, count[form]), frame, geometry, propagator, inputs[form].data());
       return passesRoadChi2(parameters, fit) ? 1U : 0U;
     };
     const auto least = static_cast<std::uint32_t>(mSettings.minLayers);
@@ -487,7 +485,7 @@ class FollowedTrackStudy
   std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> mRowsOf; ///< each particle's rows, for the repairs
   std::ofstream mRepairRecords;
   std::ofstream mRepairInputs;
-  std::unique_ptr<ClusterEvidenceReader<Det>> mReader;
+  std::unique_ptr<JudgingInputs<Det>> mJudgingInputs;
   std::ofstream mMajorities;
   std::ofstream mClusters;
   std::vector<Judge> mJudges;

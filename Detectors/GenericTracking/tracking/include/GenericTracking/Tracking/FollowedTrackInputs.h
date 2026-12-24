@@ -20,9 +20,11 @@
 
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Tracking/Definitions.h"
+#include "GenericTracking/Tracking/KFTrackFitter.h"
 #include "GenericTracking/Tracking/Measurement.h"
 #include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Tracking/TrackRefit.h"
 #include "GenericTracking/Tracking/TrackSelectionInputs.h"
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
@@ -69,7 +71,7 @@ namespace followed_track
 /// direction \a phi and \a curvature. With r the position, B = r.dot(leftNormal):
 /// d0 = (kappa r^2 + 2 B) / (1 + sqrt(1 + 2 kappa B + kappa^2 r^2)), which
 /// holds at zero curvature too.
-[[nodiscard]] inline Scalar distanceToAxis(Scalar x, Scalar y, Scalar phi, Scalar curvature)
+[[nodiscard]] GPUhdi() Scalar distanceToAxis(Scalar x, Scalar y, Scalar phi, Scalar curvature)
 {
   using o2::gpu::CAMath;
   Scalar sinPhi = 0.F;
@@ -82,7 +84,7 @@ namespace followed_track
 
 /// The inputs of track \a track of \a tracks into \a inputs.
 template <DetectorLayout Det, typename Tracks>
-void fillInputs(const Tracks& tracks, std::uint32_t track, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, float* inputs)
+GPUhdi() void fillInputs(const Tracks& tracks, std::uint32_t track, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, float* inputs)
 {
   using o2::gpu::CAMath;
   constexpr auto kLayers = static_cast<std::uint32_t>(Detector<Det>::nLayers);
@@ -104,6 +106,9 @@ void fillInputs(const Tracks& tracks, std::uint32_t track, const TimeFrame<Det>&
   inputs[kFollowedCount] = static_cast<float>(count);
   inputs[kFollowedKinks] = static_cast<float>(tracks.kinks[track]);
   inputs[kFollowedAbsEta] = logOf((1.F + CAMath::Abs(cosTheta)) / CAMath::Abs(sinTheta));
+  for (std::uint32_t input = kFollowedFirstLayer; input < kNFollowedTrackInputs<Det>; ++input) {
+    inputs[input] = 0.F;
+  }
   // The outward rows are the track's last, the inward ones its first.
   const std::uint32_t road = tracks.addedInward[track];
   const std::uint32_t roadEnd = count - tracks.addedOutward[track];
@@ -117,6 +122,37 @@ void fillInputs(const Tracks& tracks, std::uint32_t track, const TimeFrame<Det>&
     ofLayer[kFollowedAlongLoc0 * kLayers] = crossing.loc0;
     ofLayer[kFollowedAlongLoc1 * kLayers] = crossing.loc1;
   }
+}
+
+/// What a trained score reads (`FollowedTrackInput`) of the \a count rows
+/// \a rows with \a fit as a track of its own, its first \a inward and last
+/// \a outward rows the follow's, into \a inputs.
+template <DetectorLayout Det>
+GPUhdi() void versionInputs(const TrackFitResult& fit, const ClusterList<maxChainLayers<Det>>& rows, std::uint32_t count, std::uint32_t outward, std::uint32_t inward, const TimeEstPS& box, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, float* inputs)
+{
+  using Track = TrackOf<maxChainLayers<Det>>;
+  typename Track::template RecordT<memlayout::value> record{};
+  const ColumnsView<Track::template RecordT> one{typename Track::template RecordT<memlayout::pointer>{
+    .state = &record.state,
+    .outwardState = &record.outwardState,
+    .timePS = &record.timePS,
+    .widthPS = &record.widthPS,
+    .chi2 = &record.chi2,
+    .outwardChi2 = &record.outwardChi2,
+    .ndf = &record.ndf,
+    .status = &record.status,
+    .clusters = &record.clusters,
+    .count = &record.count,
+    .iteration = &record.iteration,
+    .addedOutward = &record.addedOutward,
+    .addedInward = &record.addedInward,
+    .kinks = &record.kinks,
+    .kinkCluster = &record.kinkCluster,
+  }};
+  writeFit(one, 0U, fit, rows, static_cast<std::uint8_t>(count), box);
+  record.addedOutward = static_cast<std::uint8_t>(outward);
+  record.addedInward = static_cast<std::uint8_t>(inward);
+  fillInputs<Det>(one, 0U, frame, geometry, propagator, inputs);
 }
 
 } // namespace followed_track

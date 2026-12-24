@@ -39,6 +39,7 @@
 #include "GenericTracking/Base/FrameTiming.h"
 #include "GenericTracking/Base/Geometry.h"
 #include "GenericTracking/Base/LayerSpec.h"
+#include "GenericTracking/Tracking/ClusterJudge.h"
 #include "GenericTracking/Tracking/GPU/DeviceTrackSelectionModel.h"
 #include "GenericTracking/Tracking/GPU/DeviceTracker.h"
 #include "GenericTracking/Tracking/LinkMaterialFill.h"
@@ -178,6 +179,30 @@ class TrackingInterface
       setTrackSelectionModel(gtrk::loadTrackSelectionModel(onnx, kNTrackSelectionInputs<Det>));
     }
   }
+  /// One of the cluster judge's models, an ONNX file's bytes \a onnx, for the
+  /// next `loadClusterJudge`.
+  void setClusterJudgeFile(ClusterJudgeRole role, std::span<const char> onnx)
+  {
+    mClusterJudgeFiles[static_cast<std::size_t>(role)].assign(onnx.begin(), onnx.end());
+    mClusterJudgeFilesNew = true;
+  }
+  /// The judge's models of the files set, for the tracker there is and every one
+  /// configured after; nothing where none is new. After initDevice.
+  void loadClusterJudge()
+  {
+    if (!mClusterJudgeFilesNew) {
+      return;
+    }
+    if (mContext) {
+      throw std::runtime_error("GTRKReco<DET>.clusterJudge runs on the host only");
+    }
+    auto models = loadClusterJudgeModels(mClusterJudgeFiles, kNClusterJudgeInputs<Det>, kNJudgedTrackInputs<Det>, Detector<Det>::inactiveLayers != 0U);
+    if (mTracker) {
+      mTracker->setClusterJudge(models);
+    }
+    mClusterJudgeModels = std::move(models);
+    mClusterJudgeFilesNew = false;
+  }
   /// The host tracker's model (`Tracker::setTrackSelectionModel`), and the device
   /// tracker's (`DeviceTracker::setTrackSelectionModel`), as above.
   void setTrackSelectionModel(std::shared_ptr<const TrackSelectionModel> model)
@@ -231,6 +256,8 @@ class TrackingInterface
     initGeometry(conditions.depthsCM);
     // The beam line and the grid the measurements are relative to, the producer's.
     mBeamLine = shipped.beamLine;
+    // None until the new one is complete: a failure leaves nothing configured.
+    mTracker.reset();
     LOGP(info, "the beam line, the trackers' constraint: {}", describe(mBeamLine));
     mGrid.emplace(shipped.grid);
     mFrames.clear();
@@ -271,19 +298,25 @@ class TrackingInterface
     }
     mTrackerSource = iterationSettings(param, 0).vertexSource;
     mTrackerLabel = sourceLabel(settings);
-    mTracker = std::make_unique<Controller>(settings, beamSpot, mTracking->material(), mPool, chunkSize, std::max(param.threads, 0));
+    auto tracker = std::make_unique<Controller>(settings, beamSpot, mTracking->material(), mPool, chunkSize, std::max(param.threads, 0));
     if (param.memoryLimitGB > 0.) {
       LOGP(info, "the tracker's memory, its seeding vertexer's included, limited to {:.3f} GB (GTRKReco<DET>.memoryLimitGB)", param.memoryLimitGB);
     }
-    mTracker->setTrackModel(*mTracking, propagator());
+    tracker->setTrackModel(*mTracking, propagator());
     if (!param.trackSelectionModel.empty() && !mTrackSelectionModel && !mDeviceTrackSelectionModel) {
       LOGP(fatal, "GTRKReco<DET>.trackSelectionModel is {}, and this device loaded none", param.trackSelectionModel);
       return;
     }
-    mTracker->setTrackSelectionModel(mTrackSelectionModel);
-    if (mContext) {
-      configureDevice(settings);
+    tracker->setTrackSelectionModel(mTrackSelectionModel);
+    if (!param.clusterJudge.empty() && !mClusterJudgeModels) {
+      LOGP(fatal, "GTRKReco<DET>.clusterJudge is {}, and this device loaded no models", param.clusterJudge);
+      return;
     }
+    tracker->setClusterJudge(mClusterJudgeModels);
+    if (mContext) {
+      configureDevice(*tracker, settings);
+    }
+    mTracker = std::move(tracker);
   }
 
   /// The input's checks: every column \a columns as long as the others, the
@@ -483,7 +516,7 @@ class TrackingInterface
   /// timeframe (beginDeviceTimeframe): the host tracker's iterations, \a
   /// settings their windows, with the pass last if the seeding vertexer runs. On
   /// the first timeframe and on every new beam line.
-  void configureDevice(const std::vector<IterationSettings>& settings)
+  void configureDevice(const Controller& tracker, const std::vector<IterationSettings>& settings)
   {
     if (!mDevice) {
       mDevice = mContext->backend().makeTracker<Det>(DeviceBlock{});
@@ -494,8 +527,8 @@ class TrackingInterface
     }
     mDeviceIterations.clear();
     mDeviceWindows.clear();
-    for (std::uint32_t iteration = 0; iteration < mTracker->iterationCount(); ++iteration) {
-      mDeviceIterations.push_back(mTracker->iteration(iteration));
+    for (std::uint32_t iteration = 0; iteration < tracker.iterationCount(); ++iteration) {
+      mDeviceIterations.push_back(tracker.iteration(iteration));
       mDeviceWindows.push_back(settings[iteration].windows);
     }
     if (mSeedingVertexing) {
@@ -595,6 +628,9 @@ class TrackingInterface
   BeamLine mBeamLine;                                              ///< the producer's, the trackers were built for
   std::optional<GridGeometry<Det>> mGrid;                          ///< the grid's layout, the producer's (MeasurementGeometry)
   std::vector<FrameTiming> mFrames;                                ///< each layer's readout frames, the grid's
+  ClusterJudgeFiles mClusterJudgeFiles;                            ///< as delivered
+  bool mClusterJudgeFilesNew = false;                              ///< since the last `loadClusterJudge`
+  std::shared_ptr<const ClusterJudgeModels> mClusterJudgeModels;   ///< the host tracker's; null, the follow's trim
   std::shared_ptr<const TrackSelectionModel> mTrackSelectionModel; ///< the host tracker's; null, the quality order
   std::shared_ptr<BoundedMemoryResource> mPool;
   std::unique_ptr<Controller> mTracker;                ///< each iteration from its configured source (GTRKReco<DET>.iterationVertexSource)

@@ -34,8 +34,8 @@
 #include "GenericTracking/Workflow/BeamLine.h"
 #include "GenericTracking/Workflow/DataSpecs.h"
 #include "GenericTracking/Workflow/GridConfig.h"
+#include "GenericTracking/Workflow/ModelConditions.h"
 #include "GenericTracking/Workflow/RecoParam.h"
-#include "GenericTracking/Workflow/TrackSelectionModelCondition.h"
 #include "GenericTracking/Workflow/TrackingInterface.h"
 #include "GenericTracking/WorkflowITSMFT/ConditionsITSMFT.h"
 #include "GenericTracking/WorkflowTRK/ConditionsTRK.h"
@@ -3001,7 +3001,7 @@ class MeasurementSinkTask : public Task
 
   void finaliseCCDB(ConcreteDataMatcher& matcher, void* obj) final
   {
-    if (!workflow::TrackSelectionModelCondition<Det>::finaliseCCDB(matcher, obj, mInterface)) {
+    if (!workflow::ModelConditions<Det>::finaliseCCDB(matcher, obj, mInterface)) {
       mConditions->finaliseCCDB(matcher, obj);
     }
   }
@@ -3041,7 +3041,7 @@ class MeasurementSinkTask : public Task
   void run(ProcessingContext& pc) final
   {
     mConditions->checkUpdates(pc);
-    workflow::TrackSelectionModelCondition<Det>::checkUpdates(pc);
+    workflow::ModelConditions<Det>::checkUpdates(pc, mInterface);
     LOGP(info, "{}: the timeframe at orbit {}", Det::name, pc.services().get<o2::framework::TimingInfo>().firstTForbit);
     // The trackers are built for the timeframe's beam line and grid, again when they change.
     const auto input = workflow::readTimeframe<Det>(pc, mWithVertices);
@@ -4576,7 +4576,7 @@ DataProcessorSpec getMeasurementSinkSpec<Det>(bool useMC, bool withVertices, Tra
     inputs.emplace_back("deviceSeedingContributors", workflow::gDataOrigin, workflow::description<Det>(workflow::kSeedingVertexContributors), 0, Lifetime::Timeframe);
   }
   const auto conditions = std::make_shared<workflow::Conditions<Det, true>>(inputs);
-  workflow::TrackSelectionModelCondition<Det>::declare(inputs);
+  workflow::ModelConditions<Det>::declare(inputs);
 
   DataProcessorSpec spec{
     .name = workflow::deviceName<Det>("measurement-sink"),

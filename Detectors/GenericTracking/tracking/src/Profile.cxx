@@ -99,6 +99,7 @@ constexpr std::array<PhaseInfo, kPhaseCount> kInfo{{
   {.name = "follow resolve", .parent = kFollow},
   {.name = "follow refit", .parent = kFollow},
   {.name = "follow mark", .parent = kFollow},
+  {.name = "cluster judge", .parent = kIteration},
   {.name = "observers", .parent = kIteration},
   {.name = "tracklet paths", .parent = kTriplets},
   {.name = "triplet paths", .parent = kTriplets},
