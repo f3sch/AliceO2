@@ -24,6 +24,7 @@
 #include <onnxruntime_session_options_config_keys.h>
 
 #include <algorithm>
+#include <cfenv>
 #include <cstdint>
 #include <format>
 #include <memory>
@@ -46,6 +47,27 @@ constexpr const char* kNoPath = "from memory";
 /// A dimension the model leaves open, as ONNX Runtime gives it.
 constexpr std::int64_t kAnySize = -1;
 
+/// \a model's session from \a onnx. ONNX Runtime's first session of a process
+/// turns the flushing of denormals off for the calling thread and those it starts
+/// after, which O2's GPU libraries had turned on for all: the thread's mode is
+/// kept, or this process would round otherwise than the ones without a model.
+void startSession(o2::ml::OrtModel& model, std::span<const char> onnx)
+{
+  class KeptMode
+  {
+   public:
+    KeptMode() { std::fegetenv(&mMode); }
+    ~KeptMode() { std::fesetenv(&mMode); }
+    KeptMode(const KeptMode&) = delete;
+    KeptMode& operator=(const KeptMode&) = delete;
+
+   private:
+    std::fenv_t mMode{};
+  };
+  const KeptMode kept;
+  model.initSessionFromBuffer(onnx.data(), onnx.size());
+}
+
 /// Throws unless \a model takes \a nInputs values per record and gives one, for
 /// any number of records: of an output of a fixed size `inference` would read
 /// as many values as there are records.
@@ -64,7 +86,7 @@ class OnnxTrackSelectionModel final : public TrackSelectionModel
   {
     // One thread per call: the caller spreads the records over its own threads.
     mModel.init({{"model-path", kNoPath}, {"device-type", "CPU"}, {"intra-op-num-threads", "1"}, {"inter-op-num-threads", "1"}, {"enable-optimizations", "99"}, {"logging-level", "2"}});
-    mModel.initSessionFromBuffer(onnx.data(), onnx.size());
+    startSession(mModel, onnx);
     requireShape(mModel, nInputs);
   }
 
@@ -95,7 +117,7 @@ class CUDATrackSelectionModel final : public DeviceTrackSelectionModel
     // A node left to the host would copy its tensors there and back.
     session.AddConfigEntry(kOrtSessionOptionsDisableCPUEPFallback, "1");
     *mModel.getMemoryInfo() = Ort::MemoryInfo("Cuda", OrtAllocatorType::OrtDeviceAllocator, device, OrtMemType::OrtMemTypeDefault);
-    mModel.initSessionFromBuffer(onnx.data(), onnx.size());
+    startSession(mModel, onnx);
     requireShape(mModel, nInputs);
     // The first batch loads the libraries' kernels and allocates the session's
     // tensors; every later one is of the same size and takes the same memory.
