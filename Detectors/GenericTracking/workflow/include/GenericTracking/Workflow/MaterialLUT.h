@@ -26,14 +26,15 @@
 /// such runs and stays the rest of the reconstruction's.
 ///
 /// `MaterialCondition<Det>` is the condition input `Conditions<Det, true>`
-/// holds (Conditions.h): the devices that track fetch it, the measurement
-/// producer and the MC vertex reader (`Conditions<Det>`) hold
-/// `NoMaterialCondition` in its place and fetch nothing. The LUT arrives
-/// through `finaliseCCDB`, rectified as GRPGeomHelper rectifies
-/// `GLO/Param/MatLUT`, and the CCDB cache owns it; inside the GPU
-/// reconstruction too, as one of the detector's own inputs. Offline, from a
-/// CCDB snapshot through DPL's `--condition-remap`; a program without DPL
-/// (the bench) reads the same path through `o2::ccdb::BasicCCDBManager`.
+/// holds (Conditions.h), which names the devices that take it: every one
+/// holds a private copy of the LUT, hundreds of MB, so a device that needs
+/// only the link material takes the producer's (DataSpecs.h's
+/// `kLinkMaterial`), holds `NoMaterialCondition` in its place and fetches
+/// nothing. The LUT arrives through `finaliseCCDB`, rectified as
+/// GRPGeomHelper rectifies `GLO/Param/MatLUT`, and the CCDB cache owns it.
+/// Offline, from a CCDB snapshot through DPL's `--condition-remap`; a program
+/// without DPL (the bench) reads the same path through
+/// `o2::ccdb::BasicCCDBManager`.
 
 #ifndef GTRK_WORKFLOWS_MATERIALLUT_H_
 #define GTRK_WORKFLOWS_MATERIALLUT_H_

@@ -27,15 +27,16 @@
 /// - `init(ic)` in the device's init, `checkUpdates(pc)` at the top of its
 ///   run, `finaliseCCDB(matcher, obj)` forwarded from the device's;
 /// - held by the GPU reconstruction (`ConditionsHolder::kGPUReco`), only the
-///   detector's own, the material LUT among them: the GRPECS and the field
-///   are that device's (a second GRPGeomHelper request is fatal);
+///   detector's own: the GRPECS and the field are that device's (a second
+///   GRPGeomHelper request is fatal);
 /// - `frameTiming()`; `measurementDepthsCM()`, empty for 0 on every layer;
 ///   `origin()`, the detector's data origin; `kMeanVertex`, whether the
 ///   detector's beam line is the run's MeanVertex (`GLO/Calib/MeanVertex`);
 /// - with `WithMaterial`, the material LUT (MaterialLUT.h) as one more
-///   condition, `materialLut()`: the devices that track, the measurement
-///   producer and the primary vertexer take it; the others (the default)
-///   fetch none.
+///   condition, `materialLut()`: the measurement producer takes it for the
+///   link material it ships (DataSpecs.h's `kLinkMaterial`), the ITS's
+///   adaptor and the study's sink for their own walks through it; the others
+///   (the default) fetch none, the tracker and the vertexers among them.
 
 #ifndef GTRK_WORKFLOWS_CONDITIONS_H_
 #define GTRK_WORKFLOWS_CONDITIONS_H_
