@@ -235,7 +235,7 @@ std::shared_ptr<const ClusterJudgeModels> loadClusterJudgeModels(const ClusterJu
 std::unique_ptr<DeviceTrackSelectionModel> loadDeviceTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs, std::string_view backend, std::int32_t device)
 {
   if (backend != "CUDA") {
-    throw std::runtime_error(std::format("the track selection model (GTRKReco<DET>.trackSelectionModel) runs on the host and on CUDA, not on {}", backend));
+    throw std::runtime_error(std::format("the track selection model (GTRKReco<DET>.mlTrackSelectionModel) runs on the host and on CUDA, not on {}", backend));
   }
   try {
     return std::make_unique<CUDATrackSelectionModel>(onnx, nInputs, device);

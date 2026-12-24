@@ -2129,8 +2129,8 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     return workflow::makeGridGeometry<Det>(param, input.beamLine, frames, orbitsPerTimeframe, *table);
   }();
   const bool device = options.backend != "cpu";
-  if (options.hostScores && (!device || param.trackSelectionModel.empty())) {
-    throw std::runtime_error("--track-selection-model-on-host needs a GPU --backend and GTRKReco<DET>.trackSelectionModel");
+  if (options.hostScores && (!device || param.mlTrackSelectionModel.empty())) {
+    throw std::runtime_error("--track-selection-model-on-host needs a GPU --backend and GTRKReco<DET>.mlTrackSelectionModel");
   }
   if (options.noTracking && device) {
     throw std::runtime_error("--no-tracking runs on the host: no --backend");
@@ -2150,8 +2150,8 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     modelDigests.column(onnx);
     return onnx;
   };
-  if (!param.trackSelectionModel.empty()) {
-    const auto onnx = modelAt(param.trackSelectionModel);
+  if (!param.mlTrackSelectionModel.empty()) {
+    const auto onnx = modelAt(param.mlTrackSelectionModel);
     if (!options.hostScores) {
       interface.loadTrackSelectionModel(onnx);
     }
@@ -2164,15 +2164,15 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     }
   }
   // The cluster judge's, likewise.
-  if (!param.clusterJudge.empty()) {
+  if (!param.mlClusterJudge.empty()) {
     for (const auto role : {ClusterJudgeRole::kClusters, ClusterJudgeRole::kTracks, ClusterJudgeRole::kInactiveRows}) {
       if (role != ClusterJudgeRole::kInactiveRows || Detector<Det>::inactiveLayers != 0U) {
-        interface.setClusterJudgeFile(role, modelAt(workflow::clusterJudgePath(param.clusterJudge, role)));
+        interface.setClusterJudgeFile(role, modelAt(workflow::clusterJudgePath(param.mlClusterJudge, role)));
       }
     }
     interface.loadClusterJudge();
   }
-  const std::uint64_t modelDigest = param.trackSelectionModel.empty() && param.clusterJudge.empty() ? 0U : modelDigests.result();
+  const std::uint64_t modelDigest = param.mlTrackSelectionModel.empty() && param.mlClusterJudge.empty() ? 0U : modelDigests.result();
   interface.configure({workflow::nominalBzKiloGauss(), input.depths, material}, {input.beamLine, geometry, {}, {}});
   auto& tracker = interface.tracker();
   const auto& pool = interface.pool();
@@ -2444,12 +2444,12 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     tracker.observeTrimVersions(options.trimVersions || !judges.empty());
     followedTrackStudy.emplace(options.followedTracks, *truth, comparison, options.trimVersions, std::move(judges));
   }
-  if (!param.clusterJudge.empty() && (options.completeAnatomy || options.funnel || !options.followSteps.empty() || options.followStops)) {
-    throw std::runtime_error("--complete-anatomy, --funnel, --follow-steps and --follow-stops replay the follow and its trim: not with GTRKReco<DET>.clusterJudge");
+  if (!param.mlClusterJudge.empty() && (options.completeAnatomy || options.funnel || !options.followSteps.empty() || options.followStops)) {
+    throw std::runtime_error("--complete-anatomy, --funnel, --follow-steps and --follow-stops replay the follow and its trim: not with GTRKReco<DET>.mlClusterJudge");
   }
   if (!options.clusterJudgeTofRows.empty()) {
-    if (param.clusterJudge.empty() || Detector<Det>::inactiveLayers == 0U || !truth || options.repeat != 1U) {
-      throw std::runtime_error("--cluster-judge-tof-rows writes one run of a detector with inactive layers: GTRKReco<DET>.clusterJudge, the MC truth and -n 1");
+    if (param.mlClusterJudge.empty() || Detector<Det>::inactiveLayers == 0U || !truth || options.repeat != 1U) {
+      throw std::runtime_error("--cluster-judge-tof-rows writes one run of a detector with inactive layers: GTRKReco<DET>.mlClusterJudge, the MC truth and -n 1");
     }
     const auto recorder = std::make_shared<study::JudgedRowRecorder<Det>>(options.clusterJudgeTofRows, *truth);
     tracker.setJudgedRowObserver([recorder](const cluster_judge::JudgedInactiveRow<Det>& judged) { (*recorder)(judged); });

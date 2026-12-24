@@ -194,7 +194,7 @@ class TrackingInterface
       return;
     }
     if (mContext) {
-      throw std::runtime_error("GTRKReco<DET>.clusterJudge runs on the host only");
+      throw std::runtime_error("GTRKReco<DET>.mlClusterJudge runs on the host only");
     }
     auto models = loadClusterJudgeModels(mClusterJudgeFiles, kNClusterJudgeInputs<Det>, kNJudgedTrackInputs<Det>, Detector<Det>::inactiveLayers != 0U);
     if (mTracker) {
@@ -303,13 +303,13 @@ class TrackingInterface
       LOGP(info, "the tracker's memory, its seeding vertexer's included, limited to {:.3f} GB (GTRKReco<DET>.memoryLimitGB)", param.memoryLimitGB);
     }
     tracker->setTrackModel(*mTracking, propagator());
-    if (!param.trackSelectionModel.empty() && !mTrackSelectionModel && !mDeviceTrackSelectionModel) {
-      LOGP(fatal, "GTRKReco<DET>.trackSelectionModel is {}, and this device loaded none", param.trackSelectionModel);
+    if (!param.mlTrackSelectionModel.empty() && !mTrackSelectionModel && !mDeviceTrackSelectionModel) {
+      LOGP(fatal, "GTRKReco<DET>.mlTrackSelectionModel is {}, and this device loaded none", param.mlTrackSelectionModel);
       return;
     }
     tracker->setTrackSelectionModel(mTrackSelectionModel);
-    if (!param.clusterJudge.empty() && !mClusterJudgeModels) {
-      LOGP(fatal, "GTRKReco<DET>.clusterJudge is {}, and this device loaded no models", param.clusterJudge);
+    if (!param.mlClusterJudge.empty() && !mClusterJudgeModels) {
+      LOGP(fatal, "GTRKReco<DET>.mlClusterJudge is {}, and this device loaded no models", param.mlClusterJudge);
       return;
     }
     tracker->setClusterJudge(mClusterJudgeModels);

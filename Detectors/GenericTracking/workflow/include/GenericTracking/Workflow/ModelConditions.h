@@ -13,8 +13,8 @@
 /// \brief The tracking's trained models, CCDB objects: each an ONNX file's bytes
 ///        in O2's `o2::tpc::ORTRootSerializer`.
 ///
-/// Optional: `GTRKReco<DET>.trackSelectionModel` is the CCDB path of the one
-/// that scores the selections, `GTRKReco<DET>.clusterJudge` the folder of the
+/// Optional: `GTRKReco<DET>.mlTrackSelectionModel` is the CCDB path of the one
+/// that scores the selections, `GTRKReco<DET>.mlClusterJudge` the folder of the
 /// cluster judge's (`clusterJudgePath`). Empty, no input is declared and
 /// nothing fetched. Else every device that tracks declares them, and what the
 /// CCDB delivers goes to the device's `TrackingInterface`, which runs it where
@@ -52,7 +52,7 @@ namespace o2::gtrk::workflow
 [[nodiscard]] inline std::span<const char> onnxOf(const o2::tpc::ORTRootSerializer& object) { return {object.getONNXModel(), object.getONNXModelSize()}; }
 
 /// The CCDB path of one of the cluster judge's models in \a folder
-/// (`GTRKReco<DET>.clusterJudge`).
+/// (`GTRKReco<DET>.mlClusterJudge`).
 [[nodiscard]] inline std::string clusterJudgePath(const std::string& folder, ClusterJudgeRole role) { return folder + "/" + std::string{clusterJudgeRoleName(role)}; }
 
 /// \a Det's models as condition inputs of a device that tracks (see above).
@@ -112,14 +112,14 @@ struct ModelConditions {
   {
     std::vector<Model> all;
     const auto& param = recoParam<Det>();
-    if (!param.trackSelectionModel.empty()) {
-      all.push_back({.binding = "trackSelectionModel", .description = {"TRACKSELMODEL"}, .path = param.trackSelectionModel});
+    if (!param.mlTrackSelectionModel.empty()) {
+      all.push_back({.binding = "trackSelectionModel", .description = {"TRACKSELMODEL"}, .path = param.mlTrackSelectionModel});
     }
-    if (!param.clusterJudge.empty()) {
-      all.push_back({.binding = "clusterJudgeClusters", .description = {"JUDGECLUSTERS"}, .path = clusterJudgePath(param.clusterJudge, ClusterJudgeRole::kClusters), .judges = true, .role = ClusterJudgeRole::kClusters});
-      all.push_back({.binding = "clusterJudgeTracks", .description = {"JUDGETRACKS"}, .path = clusterJudgePath(param.clusterJudge, ClusterJudgeRole::kTracks), .judges = true, .role = ClusterJudgeRole::kTracks});
+    if (!param.mlClusterJudge.empty()) {
+      all.push_back({.binding = "clusterJudgeClusters", .description = {"JUDGECLUSTERS"}, .path = clusterJudgePath(param.mlClusterJudge, ClusterJudgeRole::kClusters), .judges = true, .role = ClusterJudgeRole::kClusters});
+      all.push_back({.binding = "clusterJudgeTracks", .description = {"JUDGETRACKS"}, .path = clusterJudgePath(param.mlClusterJudge, ClusterJudgeRole::kTracks), .judges = true, .role = ClusterJudgeRole::kTracks});
       if constexpr (Detector<Det>::inactiveLayers != 0U) {
-        all.push_back({.binding = "clusterJudgeInactive", .description = {"JUDGEINACTIVE"}, .path = clusterJudgePath(param.clusterJudge, ClusterJudgeRole::kInactiveRows), .judges = true, .role = ClusterJudgeRole::kInactiveRows});
+        all.push_back({.binding = "clusterJudgeInactive", .description = {"JUDGEINACTIVE"}, .path = clusterJudgePath(param.mlClusterJudge, ClusterJudgeRole::kInactiveRows), .judges = true, .role = ClusterJudgeRole::kInactiveRows});
       }
     }
     return all;
