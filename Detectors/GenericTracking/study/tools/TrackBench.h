@@ -176,6 +176,13 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   std::string trackSelectionCandidates; ///< --track-selection-candidates
   std::string followedTracks;           ///< --followed-tracks
   bool trimVersions = false;            ///< --trim-versions
+  std::vector<std::string> judgeModels; ///< --judge-models
+  std::string clusterJudge;             ///< --cluster-judge
+  std::string clusterJudgeTof;          ///< --cluster-judge-tof
+  float clusterJudgeCut = 0.88F;        ///< --cluster-judge-cut
+  float clusterJudgeTofCut = 0.88F;     ///< --cluster-judge-tof-cut
+  bool clusterJudgeRelease = false;     ///< --cluster-judge-release
+  std::string clusterJudgeTofRows;      ///< --cluster-judge-tof-rows
   std::string followedTrackModel;       ///< --followed-track-model
   float followedTrackCut = 0.5F;        ///< --followed-track-cut
   bool unrestrictedTrim = false;        ///< --unrestricted-trim
@@ -2405,22 +2412,51 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     throw std::runtime_error("--followed-tracks and --followed-track-model run on the host");
   }
   tracker.setUnrestrictedTrim(options.unrestrictedTrim);
+  const auto readModel = [](const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    std::vector<char> onnx{std::istreambuf_iterator<char>{file}, {}};
+    if (onnx.empty()) {
+      throw std::runtime_error("cannot read " + path);
+    }
+    return onnx;
+  };
+  if (!options.judgeModels.empty() && options.followedTracks.empty()) {
+    throw std::runtime_error("--judge-models needs --followed-tracks");
+  }
   std::optional<study::FollowedTrackStudy<Det>> followedTrackStudy;
   if (!options.followedTracks.empty()) {
     if (!truth) {
       throw std::runtime_error("--followed-tracks needs the MC truth");
     }
-    followedTrackStudy.emplace(options.followedTracks, *truth, comparison, options.trimVersions);
+    std::vector<study::Judge> judges;
+    for (const auto& path : options.judgeModels) {
+      judges.push_back({.name = std::filesystem::path{path}.stem().string(), .model = loadTrackSelectionModel(readModel(path), study::kNJudgeInputs<Det>)});
+    }
     tracker.observeFollowedInputs(true);
-    tracker.observeTrimVersions(options.trimVersions);
+    tracker.observeTrimVersions(options.trimVersions || !judges.empty());
+    followedTrackStudy.emplace(options.followedTracks, *truth, comparison, options.trimVersions, std::move(judges));
   }
   if (!options.followedTrackModel.empty()) {
-    std::ifstream file(options.followedTrackModel, std::ios::binary);
-    const std::vector<char> onnx{std::istreambuf_iterator<char>{file}, {}};
-    if (onnx.empty()) {
-      throw std::runtime_error("cannot read " + options.followedTrackModel);
+    tracker.setFollowedTrackModel(loadTrackSelectionModel(readModel(options.followedTrackModel), kNFollowedTrackInputs<Det> + (options.clusterJudge.empty() ? 0U : kNTrackDoubts)), options.followedTrackCut);
+  }
+  std::shared_ptr<study::ChainJudge<Det>> clusterJudge;
+  if (options.clusterJudge.empty() && !options.clusterJudgeTof.empty()) {
+    throw std::runtime_error("--cluster-judge-tof needs --cluster-judge");
+  }
+  if (!options.clusterJudge.empty()) {
+    if (device || options.followedTrackModel.empty()) {
+      throw std::runtime_error("--cluster-judge runs on the host and needs --followed-track-model");
     }
-    tracker.setFollowedTrackModel(loadTrackSelectionModel(onnx, kNFollowedTrackInputs<Det>), options.followedTrackCut);
+    if (options.completeAnatomy || options.funnel || !options.followSteps.empty() || options.followStops) {
+      throw std::runtime_error("--complete-anatomy, --funnel, --follow-steps and --follow-stops replay the follow and its trim: not with --cluster-judge");
+    }
+    if (!options.clusterJudgeTofRows.empty() && options.repeat != 1U) {
+      throw std::runtime_error("--cluster-judge-tof-rows writes one run: -n 1");
+    }
+    const auto judgeModel = loadTrackSelectionModel(readModel(options.clusterJudge), study::kNJudgeInputs<Det>);
+    const auto tofModel = options.clusterJudgeTof.empty() ? judgeModel : loadTrackSelectionModel(readModel(options.clusterJudgeTof), study::kNJudgeInputs<Det>);
+    clusterJudge = std::make_shared<study::ChainJudge<Det>>(judgeModel, tofModel, options.clusterJudgeCut, options.clusterJudgeTofCut, static_cast<std::uint32_t>(comparison.minLayers), truth ? &*truth : nullptr, options.clusterJudgeTofRows);
+    tracker.setRowJudge(clusterJudge, options.clusterJudgeRelease);
   }
   std::optional<study::TrackSelectionStudy<Det>> trackSelectionStudy;
   if (!options.trackSelectionCandidates.empty()) {
@@ -2624,7 +2660,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
         trackSelectionStudy->observe(iteration, observed.iteration(iteration.iteration), frame, tracking);
       }
       if (followedTrackStudy) {
-        followedTrackStudy->observe(iteration, observed.iteration(iteration.iteration), frame, tracking);
+        followedTrackStudy->observe(iteration, observed.iteration(iteration.iteration), frame, tracking, propagator, *studyArena);
       }
     });
   }
@@ -3006,6 +3042,9 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     }
     if (result.matches != 0U) {
       std::cout << std::format("inactive layers' rows matched after the last iteration: {}\n", result.matches);
+    }
+    if (clusterJudge) {
+      std::cout << clusterJudge->report() << '\n';
     }
     if (!options.tracksOut.empty() && last) {
       writeTracks<Det>(options.tracksOut, *result.store, frame);

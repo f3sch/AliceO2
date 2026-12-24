@@ -37,6 +37,7 @@
 #include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/RoadCount.h"
 #include "GenericTracking/Tracking/RoadFit.h"
+#include "GenericTracking/Tracking/RowJudge.h"
 #include "GenericTracking/Tracking/SensorCells.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
@@ -601,6 +602,15 @@ class Tracker
   /// Let the follow's trim drop end rows whatever length and pT floor the
   /// iteration asks for after the follow.
   void setUnrestrictedTrim(bool enabled) { mUnrestrictedTrim = enabled; }
+  /// What decides which rows a track keeps, in place of the follow's trim. The
+  /// rows it drops from a track that is kept are free for the iterations after
+  /// with \a release, held by no track and used without. Needs the model that
+  /// scores the tracks after the follow (`setFollowedTrackModel`).
+  void setRowJudge(std::shared_ptr<RowJudge<Det>> judge, bool release)
+  {
+    mRowJudge = std::move(judge);
+    mReleaseDropped = release;
+  }
 
   /// The source map of the last slice: its halo rows.
   [[nodiscard]] const Scratch::Sources& sources() const { return mScratch.sources(); }
@@ -736,9 +746,22 @@ class Tracker
   [[nodiscard]] StageStatus matchInactive(const Frame& frame, const TimeframePlan<Det>& plan, std::uint32_t& matches)
   {
     auto status = mMatch.run(spreadForEach(), mIterations.data(), frame, *mGeometry, mPropagator, std::as_const(mRefit).tracks(), std::span<std::uint8_t>{mUsed}, plan.layerMaxWidthPS);
-    matches = static_cast<std::uint32_t>(mMatch.matched().size());
+    auto matched = mMatch.matched();
+    std::vector<TrackRow> kept;
+    if (mRowJudge && status == StageStatus::kComplete) {
+      const auto refused = mRowJudge->refuse(judgeContext(iterationCount() - 1U, frame, mUsed.data()), std::as_const(mRefit).tracks(), matched);
+      releaseRows(refused);
+      std::size_t next = 0U;
+      std::ranges::copy_if(matched, std::back_inserter(kept), [&](const TrackRow& row) {
+        const bool out = next < refused.size() && row == refused[next];
+        next += out ? 1U : 0U;
+        return !out;
+      });
+      matched = kept;
+    }
+    matches = static_cast<std::uint32_t>(matched.size());
     if (status == StageStatus::kComplete && matches != 0U) {
-      status = mStore.recommitMatched(spreadForEach(), spreadChunk(matches), mMatch.matched());
+      status = mStore.recommitMatched(spreadForEach(), spreadChunk(matches), matched);
     }
     mMatch.clearStorage();
     return status;
@@ -800,6 +823,7 @@ class Tracker
     summary.haloPS = plan.haloPS;
     mTrackSelection.clear();
     mPartnerCandidates.clear();
+    mDroppedRows.clear();
     // With followEarlier the earlier iterations' tracks are followed first,
     // with this iteration's settings: the rows they take are theirs before
     // this iteration's seeds are made.
@@ -892,6 +916,9 @@ class Tracker
       if (summary.status == StageStatus::kComplete && mIterations[iteration].follow) {
         // What the follow starts from, kept only for an observer's replay.
         started = static_cast<bool>(mIterationObserver);
+        if (started || mRowJudge) {
+          mFollowUsed.assign(mUsed.begin(), mUsed.end());
+        }
         if (started) {
           const auto view = std::as_const(mRefit.tracks()).view();
           mFollowStartInner.assign(view.state + trackOffset, view.state + mRefit.size());
@@ -899,7 +926,6 @@ class Tracker
           mFollowStartCount.assign(view.count + trackOffset, view.count + mRefit.size());
           mFollowKept.resize(mFollowStart.size());
           std::iota(mFollowKept.begin(), mFollowKept.end(), 0U);
-          mFollowUsed.assign(mUsed.begin(), mUsed.end());
         }
         {
           const profile::Zone zone{Phase::kFollow};
@@ -910,6 +936,13 @@ class Tracker
           }
           mTrimVersions.resize(mObserveTrimVersions ? mRefit.size() - trackOffset : 0U);
           summary.status = runFollow(mFollow, parameters, frame, plan, trackOffset, false, summary.tracksFollowed, summary.clustersFollowedOutward, summary.clustersFollowedInward);
+          if (mRowJudge && summary.status == StageStatus::kComplete) {
+            if (!mFollowedTrackModel) {
+              throw std::logic_error("a row judge needs the model that scores the tracks after the follow");
+            }
+            mDroppedRows = mRowJudge->shorten(judgeContext(iteration, frame, mFollowUsed.data()), mRefit.tracks(), trackOffset);
+            mFollow.dropFromProposals(mDroppedRows);
+          }
         }
         followed = summary.status == StageStatus::kComplete;
         if (started && followed) {
@@ -954,6 +987,11 @@ class Tracker
         const profile::Zone zone{Phase::kInactiveRows};
         summary.status = mInactiveRows.run(spreadForEach(), spreadChunk(static_cast<Index>(mInactiveCandidates.size())), mIterations[iteration], frame, *mGeometry, mPropagator, mRefit.tracks(), std::span<const std::uint32_t>{mInactiveCandidates}, std::span<std::uint8_t>{mUsed}, plan.layerMaxWidthPS, mSensorCells.view());
         summary.inactiveRows = static_cast<std::uint32_t>(mInactiveRows.changed().size());
+        if (mRowJudge && summary.status == StageStatus::kComplete) {
+          const auto out = mRowJudge->takeOut(judgeContext(iteration, frame, mUsed.data()), mRefit.tracks(), mInactiveRows.taken(mInactiveCandidates));
+          releaseRows(out);
+          summary.inactiveRows -= static_cast<std::uint32_t>(out.size());
+        }
       }
     }
     const auto changedEarlier = [&](std::span<const std::uint32_t> changed) { return !changed.empty() && changed.front() < trackOffset; };
@@ -1014,7 +1052,7 @@ class Tracker
     if (mOccupancyOffsets.empty()) {
       throw std::logic_error("the follow needs the track model set before the timeframe began (setTrackModel, beginTimeframe)");
     }
-    const auto status = follow.run(fitForEach(), parameters, frame, *mGeometry, mPropagator, mRefit.tracks(), trackOffset, parameters.sharedInnermost == 0U, earlier, mUsed, plan.layerMaxWidthPS, mSensorCells.view(), occupancy(), !earlier && mObserveTrimVersions ? mTrimVersions.data() : nullptr);
+    const auto status = follow.run(fitForEach(), parameters, frame, *mGeometry, mPropagator, mRefit.tracks(), trackOffset, parameters.sharedInnermost == 0U, earlier, mUsed, plan.layerMaxWidthPS, mSensorCells.view(), occupancy(), !earlier && mObserveTrimVersions ? mTrimVersions.data() : nullptr, !mRowJudge);
     if (status != StageStatus::kComplete) {
       return status;
     }
@@ -1078,16 +1116,52 @@ class Tracker
     const std::uint32_t dropped = count - kept;
     keepTracks(trackOffset, followed, started);
     copyInParallel(std::span<const std::uint8_t>{mUsedBeforeTrackSelection}, std::span<std::uint8_t>{mUsed});
+    if (!mReleaseDropped) {
+      // The rows a judge dropped from the kept tracks stay used.
+      for (const auto& [element, row] : mDroppedRows) {
+        if (std::ranges::binary_search(mKeptTracks, element)) {
+          mUsed[row] = kExclusive;
+        }
+      }
+    }
     return dropped;
   }
 
+  /// What a judge reads in iteration \a iteration, \a used the mask.
+  [[nodiscard]] typename RowJudge<Det>::Context judgeContext(std::uint32_t iteration, const Frame& frame, const std::uint8_t* used)
+  {
+    return {
+      .iterations = mIterations.data(),
+      .iteration = iteration,
+      .frame = &frame,
+      .geometry = mGeometry,
+      .propagator = &mPropagator,
+      .used = used,
+      .forEach = [this](std::uint32_t count, const std::function<void(std::uint32_t)>& body) { forEachIn(1U)(count, body); },
+    };
+  }
+
+  /// The rows \a out a judge took out of tracks free again, where it
+  /// releases them.
+  void releaseRows(std::span<const TrackRow> out)
+  {
+    if (mReleaseDropped) {
+      for (const auto& taken : out) {
+        mUsed[taken.row] = kFree;
+      }
+    }
+  }
+
   /// The inputs of the tracks from \a trackOffset on after the follow, and
-  /// with a model their scores.
+  /// with a model their scores, for which it reads behind them what a judge
+  /// found (`TrackDoubts`).
   void scoreFollowed(const Frame& frame, std::uint32_t trackOffset)
   {
     const auto view = std::as_const(mRefit.tracks()).view();
     const auto count = static_cast<Index>(mRefit.size() - trackOffset);
     constexpr std::uint32_t kInputs = kNFollowedTrackInputs<Det>;
+    const auto doubts = mRowJudge ? mRowJudge->doubts() : std::span<const TrackDoubts>{};
+    const std::uint32_t width = kInputs + (mRowJudge ? kNTrackDoubts : 0U);
     if (mObserveFollowedInputs) {
       mFollowedInputs.resize(std::size_t{count} * kInputs);
     }
@@ -1097,14 +1171,19 @@ class Tracker
     forEachIn(1U)((count + kScoreBatch - 1U) / kScoreBatch, [&](Index task) {
       const Index first = task * kScoreBatch;
       const Index n = std::min(kScoreBatch, count - first);
-      std::vector<float> inputs(std::size_t{n} * kInputs);
+      std::vector<float> inputs(std::size_t{n} * width);
       for (Index i = 0; i < n; ++i) {
+        float* own = &inputs[std::size_t{i} * width];
         if (view.status[trackOffset + first + i] == PropagationStatus::kOk) {
-          followed_track::fillInputs<Det>(view, trackOffset + first + i, frame, *mGeometry, mPropagator, &inputs[std::size_t{i} * kInputs]);
+          followed_track::fillInputs<Det>(view, trackOffset + first + i, frame, *mGeometry, mPropagator, own);
         }
-      }
-      if (mObserveFollowedInputs) {
-        std::ranges::copy(inputs, mFollowedInputs.begin() + static_cast<std::ptrdiff_t>(std::size_t{first} * kInputs));
+        if (mObserveFollowedInputs) {
+          std::copy_n(own, kInputs, mFollowedInputs.begin() + static_cast<std::ptrdiff_t>(std::size_t{first + i} * kInputs));
+        }
+        if (mRowJudge) {
+          const auto& found = doubts[first + i];
+          std::ranges::copy(std::array{found.worst, found.sum, found.worstBefore, found.sumBefore, found.dropped}, own + kInputs);
+        }
       }
       if (mFollowedTrackModel) {
         mFollowedTrackModel->score(inputs, std::span<float>{mFollowedScores}.subspan(first, n));
@@ -1756,6 +1835,9 @@ class Tracker
   std::vector<typename Follow<Det>::Proposal> mSelectedProposals;
   std::shared_ptr<const TrackSelectionModel> mFollowedTrackModel;
   float mFollowedTrackCut = 0.F;
+  std::shared_ptr<RowJudge<Det>> mRowJudge;
+  bool mReleaseDropped = false;
+  std::vector<TrackRow> mDroppedRows; ///< the iteration's, by offset from its first track
   bool mObserveFollowedInputs = false;
   bool mObserveTrimVersions = false;
   std::vector<std::vector<follow::TrimVersion<Det>>> mTrimVersions;

@@ -238,12 +238,27 @@ static std::int32_t run(std::int32_t argc, char** argv)
      "and its truth, as CSV into <this>-records.csv; the particles its rows carry into <this>-particles.csv (study/tools/TrackSelectionStudy.h)") //
     ("followed-tracks", bpo::value(&options.followedTracks)->default_value(""),
      "every track each iteration's follow left, before the cut after it: its inputs of a trained score into <this>-inputs.f32, its truth into "
-     "<this>-tracks.csv, the particles into <this>-particles.csv (study/tools/FollowedTrackStudy.h)")                                                                                                      //
-    ("trim-versions", bpo::bool_switch(&options.trimVersions), "with --followed-tracks: also every version of each track the follow's trim could leave, into <this>-versions.bin and <this>-versions.f32") //
+     "<this>-tracks.csv, the particles into <this>-particles.csv (study/tools/FollowedTrackStudy.h)") //
+    ("trim-versions", bpo::bool_switch(&options.trimVersions),
+     "with --followed-tracks: also every version of each track the follow's trim could leave (<this>-versions.*), each version's clusters against the rest of it "
+     "(<this>-clusters.bin), and the truth's repair of each track (<this>-repairs.*)") //
+    ("judge-models", bpo::value(&options.judgeModels)->multitoken(),
+     "with --followed-tracks: ONNX models that give the chance of each cluster of a track; every track the follow left is shortened by each, its least likely cluster "
+     "dropped and the rest fitted and judged again, all steps into <this>-<the model's name>-steps*") //
+    ("cluster-judge", bpo::value(&options.clusterJudge)->default_value(""),
+     "with --followed-track-model: an ONNX model that gives the chance of each cluster of a track, in place of the follow's trim: a track's least likely cluster is dropped "
+     "while it is below --cluster-judge-cut, the rest fitted and judged again; an inactive layer's row matched later stays from --cluster-judge-tof-cut on (study/tools/ClusterJudge.h)")   //
+    ("cluster-judge-tof", bpo::value(&options.clusterJudgeTof)->default_value(""), "with --cluster-judge: another network of the same inputs for an inactive layer's row matched later")    //
+    ("cluster-judge-cut", bpo::value(&options.clusterJudgeCut)->default_value(0.88F), "with --cluster-judge")                                                                               //
+    ("cluster-judge-tof-cut", bpo::value(&options.clusterJudgeTofCut)->default_value(0.88F), "with --cluster-judge")                                                                        //
+    ("cluster-judge-release", bpo::bool_switch(&options.clusterJudgeRelease), "with --cluster-judge: the clusters it drops are free for the later iterations; without, no track gets them") //
+    ("cluster-judge-tof-rows", bpo::value(&options.clusterJudgeTofRows)->default_value(""),
+     "with --cluster-judge and the MC truth: the inactive layers' rows it judged after their matching, their chance and truth into <this>.bin, what the model read into <this>.f32") //
     ("followed-track-model", bpo::value(&options.followedTrackModel)->default_value(""),
-     "an ONNX model that scores every track after the follow; a track is kept from the score --followed-track-cut on, the length after the follow and the pT floors are not read") //
-    ("followed-track-cut", bpo::value(&options.followedTrackCut)->default_value(0.5F), "with --followed-track-model: the score a track is kept from")                              //
-    ("unrestricted-trim", bpo::bool_switch(&options.unrestrictedTrim), "the follow's trim does not ask for the length after the follow and the pT floors")                         //
+     "an ONNX model that scores every track after the follow; a track is kept from the score --followed-track-cut on, the length after the follow and the pT floors are not read; "
+     "with --cluster-judge it reads what the judge found too (TrackDoubts, RowJudge.h)")                                                                   //
+    ("followed-track-cut", bpo::value(&options.followedTrackCut)->default_value(0.5F), "with --followed-track-model: the score a track is kept from")      //
+    ("unrestricted-trim", bpo::bool_switch(&options.unrestrictedTrim), "the follow's trim does not ask for the length after the follow and the pT floors") //
     ("track-selection-model-on-host", bpo::bool_switch(&options.hostScores),
      "GTRKReco<DET>.trackSelectionModel with a GPU backend: the host scores the device's records, equal inputs then have equal scores on every backend") //
     ("join-study", bpo::value(&options.joinStudy)->default_value(""),

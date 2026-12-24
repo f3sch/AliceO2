@@ -1752,6 +1752,37 @@ struct TrimVersion {
   std::array<float, kNFollowedTrackInputs<Det>> inputs{};
 };
 
+/// What a trained score reads (`FollowedTrackInput`) of the \a count rows
+/// \a rows with \a fit as a track of its own, its first \a inward and last
+/// \a outward rows the follow's, into \a inputs.
+template <DetectorLayout Det>
+void versionInputs(const TrackFitResult& fit, const ClusterList<maxChainLayers<Det>>& rows, std::uint32_t count, std::uint32_t outward, std::uint32_t inward, const TimeEstPS& box, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, float* inputs)
+{
+  using Track = TrackOf<maxChainLayers<Det>>;
+  typename Track::template RecordT<memlayout::value> record{};
+  const ColumnsView<Track::template RecordT> one{typename Track::template RecordT<memlayout::pointer>{
+    .state = &record.state,
+    .outwardState = &record.outwardState,
+    .timePS = &record.timePS,
+    .widthPS = &record.widthPS,
+    .chi2 = &record.chi2,
+    .outwardChi2 = &record.outwardChi2,
+    .ndf = &record.ndf,
+    .status = &record.status,
+    .clusters = &record.clusters,
+    .count = &record.count,
+    .iteration = &record.iteration,
+    .addedOutward = &record.addedOutward,
+    .addedInward = &record.addedInward,
+    .kinks = &record.kinks,
+    .kinkCluster = &record.kinkCluster,
+  }};
+  writeFit(one, 0U, fit, rows, static_cast<std::uint8_t>(count), box);
+  record.addedOutward = static_cast<std::uint8_t>(outward);
+  record.addedInward = static_cast<std::uint8_t>(inward);
+  followed_track::fillInputs<Det>(one, 0U, frame, geometry, propagator, inputs);
+}
+
 /// Every version of each track the trim is about to read, the whole track
 /// first, for a study's replay of the trim.
 template <DetectorLayout Det, bool Shape>
@@ -1806,29 +1837,7 @@ struct RecordTrimVersions {
       version.beyondInner = evidence(fit.state, box, PropagationDirection::kBackward, all.index[first - 1U]);
     }
     version.pt = o2::gpu::CAMath::Abs(sinOf(fit.state.theta()) / fit.state.qOverP());
-    // The version as a track of its own, as the score reads one.
-    typename TrackOf<kMaxClusters>::template RecordT<memlayout::value> record{};
-    const typename TrimAmbiguous<Det, Shape>::TrackView one{typename TrackOf<kMaxClusters>::template RecordT<memlayout::pointer>{
-      .state = &record.state,
-      .outwardState = &record.outwardState,
-      .timePS = &record.timePS,
-      .widthPS = &record.widthPS,
-      .chi2 = &record.chi2,
-      .outwardChi2 = &record.outwardChi2,
-      .ndf = &record.ndf,
-      .status = &record.status,
-      .clusters = &record.clusters,
-      .count = &record.count,
-      .iteration = &record.iteration,
-      .addedOutward = &record.addedOutward,
-      .addedInward = &record.addedInward,
-      .kinks = &record.kinks,
-      .kinkCluster = &record.kinkCluster,
-    }};
-    writeFit(one, 0U, fit, version.rows, static_cast<std::uint8_t>(version.count), box);
-    record.addedOutward = static_cast<std::uint8_t>(version.outward);
-    record.addedInward = static_cast<std::uint8_t>(version.inward);
-    followed_track::fillInputs<Det>(one, 0U, *trim.frame, *trim.geometry, trim.propagator, version.inputs.data());
+    versionInputs(fit, version.rows, version.count, version.outward, version.inward, box, *trim.frame, *trim.geometry, trim.propagator, version.inputs.data());
   }
 
   [[nodiscard]] TrimEvidence evidence(const BoundTrackState& from, const TimeEstPS& box, PropagationDirection direction, std::uint32_t row) const
@@ -1885,6 +1894,7 @@ struct Inputs {
   std::uint8_t* counts = nullptr;
   LayerOccupancy occupancy{};                        ///< the layers' rows in time (`TrimAmbiguous`)
   std::vector<TrimVersion<Det>>* versions = nullptr; ///< one per track, where a study records them (`RecordTrimVersions`)
+  bool trim = true;                                  ///< false where a `RowJudge` shortens the tracks after the follow
 };
 
 /// The host's launches of the follow's passes: each in its profile zone,
@@ -1969,7 +1979,9 @@ void runSequence(const Launch& launch, const Inputs<Det>& in)
         .occupancy = in.occupancy,
       };
       launch.record(elements, RecordTrimVersions<Det, Shape>{.trim = trim, .versions = in.versions});
-      launch.pass(Phase::kFollowRefit, elements, trim);
+      if (in.trim) {
+        launch.pass(Phase::kFollowRefit, elements, trim);
+      }
     },
               choices.shapeTest);
   }
@@ -2011,7 +2023,7 @@ class Follow
   /// tracks (`followEarlier`), counted and timed apart -- within the
   /// caller's `kFollowEarlier` zone, no phase of its own.
   template <typename ForEach>
-  [[nodiscard]] StageStatus run(ForEach forEach, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, Tracks& tracks, std::uint32_t trackOffset, bool inward, bool earlier, std::span<std::uint8_t> used, std::span<const std::uint32_t, kLayerCount> maxCandidateWidthPS, SensorCellsView cells, follow::LayerOccupancy occupancy, std::vector<follow::TrimVersion<Det>>* versions = nullptr)
+  [[nodiscard]] StageStatus run(ForEach forEach, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator, Tracks& tracks, std::uint32_t trackOffset, bool inward, bool earlier, std::span<std::uint8_t> used, std::span<const std::uint32_t, kLayerCount> maxCandidateWidthPS, SensorCellsView cells, follow::LayerOccupancy occupancy, std::vector<follow::TrimVersion<Det>>* versions = nullptr, bool trim = true)
   {
     using profile::Phase;
     return guardOutOfMemory([&] {
@@ -2048,6 +2060,7 @@ class Follow
                                                                                                   .counts = mCounts.data(),
                                                                                                   .occupancy = occupancy,
                                                                                                   .versions = versions,
+                                                                                                  .trim = trim,
                                                                                                 });
       return StageStatus::kComplete;
     });
@@ -2074,6 +2087,17 @@ class Follow
     move(mProposals);
   }
   void truncateProposals(std::uint32_t count) { mProposals.resize(count); }
+
+  /// The proposals without the rows \a dropped (`RowJudge::shorten`).
+  void dropFromProposals(std::span<const TrackRow> dropped)
+  {
+    for (const auto& [element, row] : dropped) {
+      auto& proposal = mProposals[element];
+      const auto drop = [row](std::uint32_t* rows, std::uint8_t& count) { count = static_cast<std::uint8_t>(std::remove(rows, rows + count, row) - rows); };
+      drop(proposal.outward, proposal.outwardCount);
+      drop(proposal.inward, proposal.inwardCount);
+    }
+  }
 
  private:
   std::shared_ptr<BoundedMemoryResource> mMemoryPool;
