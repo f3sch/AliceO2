@@ -3043,8 +3043,6 @@ class MeasurementSinkTask : public Task
     mConditions->checkUpdates(pc);
     workflow::TrackSelectionModelCondition<Det>::checkUpdates(pc);
     LOGP(info, "{}: the timeframe at orbit {}", Det::name, pc.services().get<o2::framework::TimingInfo>().firstTForbit);
-    // The tracking's timeframe ends on every way out of this one.
-    const auto ended = mInterface.endTimeframeOnExit();
     // The trackers are built for the timeframe's beam line and grid, again when they change.
     const auto input = workflow::readTimeframe<Det>(pc, mWithVertices);
     if (mInterface.configureFor(*mConditions, input.shipped)) {
@@ -3096,6 +3094,8 @@ class MeasurementSinkTask : public Task
     }
 
     const Frame frame{view, geometry, offsets, &input.shipped.shapes};
+    // The tracking's timeframe ends on every way out, before the frame and its rows go.
+    const auto ended = mInterface.endTimeframeOnExit();
     // The shipped bounds, the frame's as the producer took them, compared
     // with a scan of the rows.
     const auto& bounds = input.shipped.bounds;

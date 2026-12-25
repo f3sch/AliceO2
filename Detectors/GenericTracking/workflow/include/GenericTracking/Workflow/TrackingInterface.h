@@ -311,7 +311,8 @@ class TrackingInterface
 
   /// The timeframe's seeding-vertex list: \a input, or the seeding vertexer's on \a frame,
   /// whose bounds are \a bounds (the producer's), which keeps its triplets'
-  /// claims with \a keepClaims. Valid until endTimeframe.
+  /// claims with \a keepClaims. Valid until endTimeframe, as \a frame must be: a
+  /// device keeps it for the tracking.
   struct Vertices {
     std::span<const SeedingVertex> seeds;
     const SeedingVertexerResult* found = nullptr;   ///< the seeding vertexer's list and contributors, host or device; none without it
@@ -327,7 +328,7 @@ class TrackingInterface
     }
     const auto& param = recoParam<Det>();
     const auto start = std::chrono::steady_clock::now();
-    mSeedingVertexed = true;
+    mVertexFrame = &frame;
     if (mDevice) {
       // The run's every iteration, the pass last, with an empty list.
       mDevicePlan = planTimeframe<Det>(frame, bounds, mDeviceIterations, mDeviceWindows, mTracker->beamLine(), {}, frame.grid().geometry().blocksPerSlice(param.sliceWidthPS));
@@ -393,16 +394,16 @@ class TrackingInterface
       mDeviceTrackingPlan = {};
       mDeviceFound = {};
       mDeviceTimeframe = false;
-      mSeedingVertexed = false;
+      mVertexFrame = nullptr;
     }
     if (mTracked) {
       mTracker->endTimeframe();
       mTracked = false;
     }
-    if (mSeedingVertexed && !mDevice) {
+    if (mVertexFrame != nullptr && !mDevice) {
       mSeedingVertexing->endTimeframe();
     }
-    mSeedingVertexed = false;
+    mVertexFrame = nullptr;
     mPass.reset();
   }
 
@@ -522,7 +523,10 @@ class TrackingInterface
   /// the tracking's plan from \a seeds.
   [[nodiscard]] Tracked trackOnDevice(const Frame& frame, const HaloBounds<Det>& bounds, std::span<const SeedingVertex> seeds, std::int32_t blocksPerSlice, std::chrono::steady_clock::time_point start)
   {
-    const bool replaced = mSeedingVertexed;
+    const bool replaced = mVertexFrame != nullptr;
+    if (replaced && mVertexFrame != &frame) {
+      throw std::invalid_argument("the tracking on another frame than the seeding vertexer's, which the device holds");
+    }
     const std::uint32_t iterations = mTracker->iterationCount();
     // After the device's seeding vertexer, its plan of this frame with the vertices.
     if (replaced) {
@@ -619,9 +623,9 @@ class TrackingInterface
   std::vector<TrackRow> mDeviceMatches; ///< the device's matches (`DeviceTracker::downloadMatches`)
   std::vector<TrackRow> mDeviceLegs;    ///< the device's looper legs (`DeviceTracker::downloadLooperLegs`)
   Device::TimeframeReport mDeviceReport;
-  bool mDeviceTimeframe = false; ///< the device holds a timeframe
-  bool mSeedingVertexed = false; ///< the seeding vertexer ran this timeframe
-  bool mTracked = false;         ///< the tracker ran this timeframe
+  bool mDeviceTimeframe = false;       ///< the device holds a timeframe
+  const Frame* mVertexFrame = nullptr; ///< the seeding vertexer's this timeframe; null where it did not run
+  bool mTracked = false;               ///< the tracker ran this timeframe
   std::uint32_t mDropped = 0U;
   std::size_t mLastArenaPeak = 0U;
 };
