@@ -199,6 +199,11 @@ class DeviceTracker
   /// end on, as the host's `Tracker::setTrackSelectionModel`; kept across attach
   /// and configureRun. Null, the quality order.
   virtual void setTrackSelectionModel(std::shared_ptr<DeviceTrackSelectionModel> model) = 0;
+  /// The cluster judge of the tracks after each follow and of the inactive
+  /// layers' rows (ClusterJudge.h), as the host's `Tracker::setClusterJudge`, from
+  /// the next configureRun on; kept across attach and configureRun. Null, the
+  /// follow's trim.
+  virtual void setClusterJudge(std::shared_ptr<const DeviceClusterJudgeModels> models) = 0;
 
   /// Work in \a block: what the tracker held goes (detach), configureRun is
   /// due before the next timeframe.

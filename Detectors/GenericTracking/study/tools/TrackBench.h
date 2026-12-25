@@ -2206,6 +2206,9 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
       }
     }
     interface.loadClusterJudge();
+    if (device && options.hostReference) {
+      interface.loadHostClusterJudge();
+    }
   }
   const std::uint64_t modelDigest = param.mlTrackSelectionModel.empty() && param.mlClusterJudge.empty() ? 0U : modelDigests.result();
   interface.configure({workflow::nominalBzKiloGauss(), input.depths, material}, {input.beamLine, geometry, {}, {}});

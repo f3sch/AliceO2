@@ -19,10 +19,12 @@
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Tracking/ClusterJudge.h"
 #include "GenericTracking/Tracking/Follow.h"
+#include "GenericTracking/Tracking/KFTrackFitter.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
 #include "GenericTracking/Tracking/TrackSelectionModel.h"
 #include "GenericTracking/Tracking/Tracker.h"
 
+#include "BandMaterial.h"
 #include "FollowFixture.h"
 #include "SerialReferences.h"
 #include "ToyBarrel8Fixture.h"
@@ -83,7 +85,7 @@ std::shared_ptr<const ClusterJudgeModels> models(std::function<float(std::uint32
 /// One helix's eight clusters as a track, layers 6 and 7 the outward follow's,
 /// and what the judge reads beside it.
 struct OneTrack {
-  OneTrack() : occupancy(*fixture.frame, trackingGeometry()), widths(frameBounds(*fixture.frame).widthPS), free(fixture.frame->size(), kFree), parameters(iterationParameters<Det>(settings(), VertexConstraint{}, noMaterial<Det>()))
+  explicit OneTrack(const std::vector<Hit>& hits = sensorHelixHits(0.42, 0.025, 1.8)) : fixture(hits), occupancy(*fixture.frame, trackingGeometry()), widths(frameBounds(*fixture.frame).widthPS), free(fixture.frame->size(), kFree), parameters(iterationParameters<Det>(settings(), VertexConstraint{}, noMaterial<Det>()))
   {
     std::vector<std::uint32_t> rows;
     for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
@@ -102,9 +104,9 @@ struct OneTrack {
     result.follow = true;
     return result;
   }
-  void run(const ClusterJudgeModels& by)
+  [[nodiscard]] cluster_judge::Judging<Det> judging() const
   {
-    const cluster_judge::Judging<Det> in{
+    return {
       .parameters = &parameters,
       .frame = fixture.frame.get(),
       .geometry = &trackingGeometry(),
@@ -115,7 +117,10 @@ struct OneTrack {
       .cells = toyCells<Det>().view(),
       .occupancy = occupancy.view(),
     };
-    BOOST_REQUIRE(judge.run(SerialForEach{}, in, by, tracks, 0U, std::span{&proposal, 1U}) == StageStatus::kComplete);
+  }
+  void run(const ClusterJudgeModels& by)
+  {
+    BOOST_REQUIRE(judge.run(SerialForEach{}, judging(), by, tracks, 0U, std::span{&proposal, 1U}) == StageStatus::kComplete);
   }
   /// The track's layers, innermost first.
   [[nodiscard]] std::vector<std::uint32_t> layers() const
@@ -128,7 +133,7 @@ struct OneTrack {
     return result;
   }
 
-  Fixture fixture{sensorHelixHits(0.42, 0.025, 1.8)};
+  Fixture fixture;
   std::shared_ptr<BoundedMemoryResource> pool = std::make_shared<BoundedMemoryResource>();
   HeldOccupancy<Det> occupancy;
   decltype(frameBounds(std::declval<const Frame&>()).widthPS) widths;
@@ -171,6 +176,74 @@ BOOST_AUTO_TEST_CASE(TheUnlikelyClustersGoAndTheRestIsFittedAgain)
   }
   BOOST_TEST(read[kFollowedCount] == 6.F);
   BOOST_TEST(one.judge.scores().front() == 0.7F);
+}
+
+/// Each pass's chi2 increments, by measurement.
+struct Increments {
+  std::array<Scalar, kLayers>* outward = nullptr;
+  std::array<Scalar, kLayers>* inward = nullptr;
+  void operator()(PropagationDirection direction, std::int32_t index, Scalar chi2) const { (*(direction == PropagationDirection::kForward ? outward : inward))[static_cast<std::size_t>(index)] = chi2; }
+};
+
+/// At a track's ends the prediction from both sides is one side's, the one the
+/// fit's pass makes there: with material, at a momentum it changes, and with
+/// clusters off the helix.
+BOOST_AUTO_TEST_CASE(ThePredictionFromBothSidesIsTheFitsAtTheEnds)
+{
+  auto hits = sensorHelixHits(0.42, 0.025, 0.2);
+  BOOST_REQUIRE(hits.size() == kLayers);
+  for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
+    hits[layer].loc0 += layer % 2U == 0U ? 1.5e-3F : -1.5e-3F;
+  }
+  const OneTrack track{hits};
+  const auto geometry = std::make_unique<TrackingGeometry<Det>>(toyGeometry<Det>());
+  geometry->material() = *bandMaterial<Det>(0.01);
+  auto in = track.judging();
+  in.geometry = geometry.get();
+  const auto rows = cluster_judge::judgedRowsOf<Det>(track.tracks.view(), 0U);
+  std::array<Scalar, kLayers> outward{};
+  std::array<Scalar, kLayers> inward{};
+  const RowChain<Det> chain{.frame = track.fixture.frame.get(), .rows = rows.rows.index};
+  BOOST_REQUIRE(fitMeasurements(Propagator{}, *geometry, detail::LinkSteps{}, chain, static_cast<std::int32_t>(kLayers), KinkBudget{}, Increments{.outward = &outward, .inward = &inward}).status == PropagationStatus::kOk);
+  const auto scratch = std::make_unique<cluster_judge::ReadScratch<Det>>();
+  BOOST_REQUIRE((cluster_judge::readEvidence<Det, false>(in, rows, *scratch).status == PropagationStatus::kOk));
+  BOOST_TEST(scratch->evidence[0].sides == 2U);
+  BOOST_TEST(scratch->evidence[kLayers - 1U].sides == 1U);
+  BOOST_REQUIRE(inward[0] > 1e-3F);
+  BOOST_REQUIRE(outward[kLayers - 1U] > 1e-3F);
+  BOOST_TEST(scratch->evidence[0].bothChi2 == inward[0], boost::test_tools::tolerance(1e-3F));
+  BOOST_TEST(scratch->evidence[kLayers - 1U].bothChi2 == outward[kLayers - 1U], boost::test_tools::tolerance(1e-3F));
+  // One cluster alone determines no state, two do with the one judged.
+  for (std::uint32_t i = 2; i + 2U < kLayers; ++i) {
+    BOOST_TEST(scratch->evidence[i].sides == 3U);
+  }
+}
+
+/// Powers of two, so that every product and sum is exact: the information times
+/// the covariance is the unit matrix.
+BOOST_AUTO_TEST_CASE(TheInformationInvertsTheFactorsCovariance)
+{
+  const CovarianceFactors factors{.upper = {64.F, -8.F, 32.F, 2.F, -16.F, 4.F, 128.F, 1.F, -32.F, 16.F}, .diagonal = {0x1p-24F, 0x1p-22F, 0x1p-20F, 0x1p-24F, 0x1p-10F}};
+  double upper[kBoundUpperSize]{};
+  double diagonal[kNBoundParams]{};
+  double covariance[kBoundCovSize]{};
+  std::ranges::copy(factors.upper, upper);
+  std::ranges::copy(factors.diagonal, diagonal);
+  detail::covarianceFromUD(upper, diagonal, covariance);
+  double information[kNBoundParams][kNBoundParams]{};
+  BOOST_REQUIRE(cluster_judge::detail::informationOf(factors, information));
+  for (std::uint32_t row = 0; row < kNBoundParams; ++row) {
+    for (std::uint32_t column = 0; column < kNBoundParams; ++column) {
+      double product = 0.;
+      for (std::uint32_t k = 0; k < kNBoundParams; ++k) {
+        product += information[row][k] * covariance[covIndex(k, column)];
+      }
+      BOOST_TEST(product == (row == column ? 1. : 0.));
+    }
+  }
+  auto singular = factors;
+  singular.diagonal[3] = 0.F;
+  BOOST_TEST(!cluster_judge::detail::informationOf(singular, information));
 }
 
 /// Of equal chances the innermost goes first, and none once the fewest are

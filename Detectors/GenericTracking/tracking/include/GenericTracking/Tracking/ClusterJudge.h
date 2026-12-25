@@ -85,17 +85,19 @@ struct PassStates {
   struct Entry {
     BoundParameters state;
     CovarianceFactors factors;
+    o2::gtrk::detail::PassReference reference;
     bool set = false;
   };
   Entry* outward = nullptr; ///< \a K of them
   Entry* inward = nullptr;
 
   GPUhdi() void operator()(PropagationDirection /*direction*/, std::int32_t /*index*/, Scalar /*chi2*/) const {}
-  GPUhdi() void state(PropagationDirection direction, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors) const
+  GPUhdi() void state(PropagationDirection direction, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, const o2::gtrk::detail::PassReference& reference) const
   {
     auto& entry = (direction == PropagationDirection::kForward ? outward : inward)[index];
     entry.state = state;
     entry.factors = factors;
+    entry.reference = reference;
     entry.set = true;
   }
 };
@@ -260,46 +262,105 @@ GPUhdi() void readSides(const Judging<Det>& in, const JudgedRows<Det>& track, co
   return true;
 }
 
-/// The two passes' filtered states at the measurement \a m combined, its own
-/// update taken out of each, against it: in the information form, I = P^-1
-/// less H^T R^-1 H. In double: the filtered covariances' inverses span the
-/// squares of cm and of 1/GeV, and the update taken out is most of them.
+/// The inverse of the covariance \a factors stand for, U^-T D^-1 U^-1, into
+/// \a information; false where that is not positive. From the factors: the
+/// covariance multiplied out and inverted would amplify their rounding by its
+/// conditioning.
+[[nodiscard]] GPUhdi() bool informationOf(const CovarianceFactors& factors, ExactScalar (&information)[kNBoundParams][kNBoundParams])
+{
+  if (!positiveDiagonal(factors)) {
+    return false;
+  }
+  // The inverse of U, unit upper triangular as U is, column by column.
+  ExactScalar inverse[kNBoundParams][kNBoundParams]{};
+  for (std::uint32_t column = 0; column < kNBoundParams; ++column) {
+    inverse[column][column] = 1.;
+    for (std::uint32_t row = column; row-- > 0U;) {
+      for (std::uint32_t k = row + 1U; k <= column; ++k) {
+        inverse[row][column] -= static_cast<ExactScalar>(factors.upper[o2::gtrk::detail::strictUpperIndex(row, k)]) * inverse[k][column];
+      }
+    }
+  }
+  for (std::uint32_t a = 0; a < kNBoundParams; ++a) {
+    for (std::uint32_t b = 0; b < kNBoundParams; ++b) {
+      information[a][b] = 0.;
+      for (std::uint32_t k = 0; k <= (a < b ? a : b); ++k) {
+        information[a][b] += inverse[k][a] * inverse[k][b] / static_cast<ExactScalar>(factors.diagonal[k]);
+      }
+    }
+  }
+  return true;
+}
+
+/// The material of a fit of a track's clusters.
+using FitSpan = o2::gtrk::detail::SpanMaterial<o2::gtrk::detail::LinkSteps>;
+
+/// \a from, a pass's state in \a direction on the measurement before \a at of
+/// the \a count of \a chain, carried to \a at as the pass's step is
+/// (`filterStep`, before its update), into \a state and \a factors; false where
+/// that fails. A kink the pass took there is not in it: the prediction is what
+/// the cluster is judged by. \a material is the fit's; the solve is double, as
+/// the pass's.
+template <DetectorLayout Det>
+[[nodiscard]] GPUdi() bool predictFrom(const Judging<Det>& in, const FitSpan& material, const RowChain<Det>& chain, std::uint32_t at, std::uint32_t count, PropagationDirection direction, const typename PassStates<maxChainLayers<Det>>::Entry& from, BoundTrackState& state, CovarianceFactors& factors)
+{
+  static_cast<BoundParameters&>(state) = from.state;
+  factors = from.factors;
+  const auto n = static_cast<std::int32_t>(count);
+  const auto index = static_cast<std::int32_t>(at);
+  Scalar reference = o2::gtrk::detail::referenceFor(from.reference, n, direction, [&] { return o2::gtrk::detail::leaveOneOutQOverP(in.propagator, *in.geometry, chain, n, index); });
+  SolenoidJacobian jacobian;
+  StepNoise noise;
+  return o2::gtrk::detail::predictStep<false>(in.propagator, *in.geometry, material, chain[index], direction, state, reference, jacobian, noise, 1.F) == PropagationStatus::kOk && transportFactors(jacobian, noise, factors);
+}
+
+/// The predictions of measurement \a at of \a chain from the clusters inside
+/// it and from those outside it combined, against it: the sum of their
+/// informations I = P^-1. Never the filtered state less the cluster's own
+/// update, H^T R^-1 H: where the rest says little about the position, what is
+/// left is the rounding of the state. Only a side whose clusters determine a
+/// state no sooner than with this one (`startPass`) gives that, for the
+/// directions the others leave open. In double: the inverses span the squares
+/// of cm and of 1/GeV.
 /// None where the clusters it rests on, \a at of them inside the measurement
 /// and the rest of \a count outside it, are fewer than determine a state
 /// (`kPassStart`): what is left of the information is then rounding.
-template <std::uint32_t K, typename Measurement>
-GPUhdi() void readBoth(const Measurement& m, std::uint32_t at, std::uint32_t count, const PassStates<K>& states, ClusterEvidence& out)
+template <DetectorLayout Det>
+GPUhdi() void readBoth(const Judging<Det>& in, const FitSpan& material, const RowChain<Det>& chain, std::uint32_t at, std::uint32_t count, const PassStates<maxChainLayers<Det>>& states, ClusterEvidence& out)
 {
-  const typename PassStates<K>::Entry* passes[2] = {&states.outward[at], &states.inward[at]};
-  const ExactScalar loc0 = m.loc0;
-  const ExactScalar loc1 = m.loc1;
-  const ExactScalar r00 = m.varLoc0;
-  const ExactScalar r01 = m.covLoc01;
-  const ExactScalar r11 = m.varLoc1;
-  const ExactScalar rDet = (r00 * r11) - (r01 * r01);
-  const ExactScalar w00 = r11 / rDet;
-  const ExactScalar w01 = -r01 / rDet;
-  const ExactScalar w11 = r00 / rDet;
+  const auto m = chain[static_cast<std::int32_t>(at)];
+  const auto loc0 = static_cast<ExactScalar>(m.loc0);
+  const auto loc1 = static_cast<ExactScalar>(m.loc1);
+  const auto r00 = static_cast<ExactScalar>(m.varLoc0);
+  const auto r01 = static_cast<ExactScalar>(m.covLoc01);
+  const auto r11 = static_cast<ExactScalar>(m.varLoc1);
   ExactScalar information[kNBoundParams][kNBoundParams]{};
   ExactScalar weighted[kNBoundParams]{};
   ExactScalar phiReference = 0.;
   std::uint8_t sides = 0U;
   for (std::uint32_t pass = 0; pass < 2U; ++pass) {
-    if (!passes[pass]->set) {
+    const bool forward = pass == 0U;
+    const auto* const side = forward ? states.outward : states.inward;
+    const bool determined = forward ? at > 0U && side[at - 1U].set : at + 1U < count && side[at + 1U].set;
+    BoundTrackState state;
+    CovarianceFactors factors;
+    if (determined) {
+      if (!predictFrom(in, material, chain, at, count, forward ? PropagationDirection::kForward : PropagationDirection::kBackward, side[forward ? at - 1U : at + 1U], state, factors)) {
+        continue;
+      }
+    } else if (side[at].set) {
+      static_cast<BoundParameters&>(state) = side[at].state;
+      factors = side[at].factors;
+    } else {
       continue;
     }
-    Scalar cov[kBoundCovSize]{};
-    covarianceFromFactors(passes[pass]->factors, cov);
     ExactScalar p[kNBoundParams][kNBoundParams]{};
+    if (!informationOf(factors, p)) {
+      continue;
+    }
     ExactScalar x[kNBoundParams]{};
     for (std::uint32_t a = 0; a < kNBoundParams; ++a) {
-      x[a] = passes[pass]->state.par[a];
-      for (std::uint32_t b = 0; b < kNBoundParams; ++b) {
-        p[a][b] = cov[covIndex(a, b)];
-      }
-    }
-    if (!invert(p)) {
-      continue;
+      x[a] = static_cast<ExactScalar>(state.par[a]);
     }
     if (sides == 0U) {
       phiReference = x[kPhi];
@@ -311,12 +372,18 @@ GPUhdi() void readBoth(const Measurement& m, std::uint32_t at, std::uint32_t cou
         weighted[a] += p[a][b] * x[b];
       }
     }
-    weighted[kLoc0] -= (w00 * loc0) + (w01 * loc1);
-    weighted[kLoc1] -= (w01 * loc0) + (w11 * loc1);
-    p[kLoc0][kLoc0] -= w00;
-    p[kLoc0][kLoc1] -= w01;
-    p[kLoc1][kLoc0] -= w01;
-    p[kLoc1][kLoc1] -= w11;
+    if (!determined) {
+      const ExactScalar rDet = (r00 * r11) - (r01 * r01);
+      const ExactScalar w00 = r11 / rDet;
+      const ExactScalar w01 = -r01 / rDet;
+      const ExactScalar w11 = r00 / rDet;
+      weighted[kLoc0] -= (w00 * loc0) + (w01 * loc1);
+      weighted[kLoc1] -= (w01 * loc0) + (w11 * loc1);
+      p[kLoc0][kLoc0] -= w00;
+      p[kLoc0][kLoc1] -= w01;
+      p[kLoc1][kLoc0] -= w01;
+      p[kLoc1][kLoc1] -= w11;
+    }
     for (std::uint32_t a = 0; a < kNBoundParams; ++a) {
       for (std::uint32_t b = 0; b < kNBoundParams; ++b) {
         information[a][b] += p[a][b];
@@ -328,10 +395,10 @@ GPUhdi() void readBoth(const Measurement& m, std::uint32_t at, std::uint32_t cou
   if (support < static_cast<std::uint32_t>(o2::gtrk::detail::kPassStart) || !invert(information)) {
     return;
   }
-  ExactScalar predicted[2]{};
+  ExactScalar expected[2]{};
   for (std::uint32_t b = 0; b < kNBoundParams; ++b) {
-    predicted[0] += information[kLoc0][b] * weighted[b];
-    predicted[1] += information[kLoc1][b] * weighted[b];
+    expected[0] += information[kLoc0][b] * weighted[b];
+    expected[1] += information[kLoc1][b] * weighted[b];
   }
   const ExactScalar s00 = information[kLoc0][kLoc0] + r00;
   const ExactScalar s01 = information[kLoc0][kLoc1] + r01;
@@ -340,8 +407,8 @@ GPUhdi() void readBoth(const Measurement& m, std::uint32_t at, std::uint32_t cou
   if (!(det > 0.) || !(information[kLoc0][kLoc0] > 0.) || !(information[kLoc1][kLoc1] > 0.)) {
     return;
   }
-  const ExactScalar d0 = loc0 - predicted[0];
-  const ExactScalar d1 = loc1 - predicted[1];
+  const ExactScalar d0 = loc0 - expected[0];
+  const ExactScalar d1 = loc1 - expected[1];
   const ExactScalar chi2 = ((d0 * d0 * s11) - (2. * d0 * d1 * s01) + (d1 * d1 * s00)) / det;
   if (!isFiniteOf(chi2) || chi2 < 0.) {
     return;
@@ -376,18 +443,27 @@ GPUhdi() void clusterValues(const ClusterEvidence& evidence, float* out)
 
 } // namespace detail
 
-/// \a track fitted, and the evidence of each of its clusters into \a out; what
-/// the evidence rests on is missing where the fit fails.
+/// The working memory of one track's reading, the caller's: too much for the
+/// stack of a device's thread.
+template <DetectorLayout Det>
+struct ReadScratch {
+  typename PassStates<maxChainLayers<Det>>::Entry outward[maxChainLayers<Det>];
+  typename PassStates<maxChainLayers<Det>>::Entry inward[maxChainLayers<Det>];
+  ClusterEvidence evidence[maxChainLayers<Det>];
+};
+
+/// \a track fitted, and the evidence of each of its clusters into \a scratch;
+/// what the evidence rests on is missing where the fit fails.
 template <DetectorLayout Det, bool Shape>
-GPUhdi() TrackFitResult readEvidence(const Judging<Det>& in, const JudgedRows<Det>& track, ClusterEvidence* out)
+GPUhdi() TrackFitResult readEvidence(const Judging<Det>& in, const JudgedRows<Det>& track, ReadScratch<Det>& scratch)
 {
-  constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
-  typename PassStates<kMaxClusters>::Entry outward[kMaxClusters]{};
-  typename PassStates<kMaxClusters>::Entry inward[kMaxClusters]{};
-  const PassStates<kMaxClusters> states{.outward = outward, .inward = inward};
+  for (std::uint32_t i = 0; i < track.count; ++i) {
+    scratch.outward[i].set = false;
+    scratch.inward[i].set = false;
+  }
+  ClusterEvidence* const out = scratch.evidence;
+  const PassStates<maxChainLayers<Det>> states{.outward = scratch.outward, .inward = scratch.inward};
   const RowChain<Det> chain{.frame = in.frame, .rows = track.rows.index};
-  // The double solve: the first clusters' states still hold the loose start, and
-  // `readBoth` takes each cluster's own update out of its state again.
   const auto fit = fitMeasurements(in.propagator, *in.geometry, o2::gtrk::detail::LinkSteps{}, chain, static_cast<std::int32_t>(track.count), kinkBudget(*in.parameters), states);
   const auto& measurements = in.frame->measurements();
   for (std::uint32_t i = 0; i < track.count; ++i) {
@@ -397,8 +473,9 @@ GPUhdi() TrackFitResult readEvidence(const Judging<Det>& in, const JudgedRows<De
   }
   if (fit.status == PropagationStatus::kOk) {
     detail::readSides<Det, Shape>(in, track, states, out);
+    const auto material = o2::gtrk::detail::spanMaterial(*in.geometry, o2::gtrk::detail::LinkSteps{}, chain, static_cast<std::int32_t>(track.count));
     for (std::uint32_t i = 0; i < track.count; ++i) {
-      detail::readBoth(chain[static_cast<std::int32_t>(i)], i, track.count, states, out[i]);
+      detail::readBoth(in, material, chain, i, track.count, states, out[i]);
     }
   }
   return fit;
@@ -473,16 +550,19 @@ template <DetectorLayout Det>
 }
 
 /// \a walk's clusters read into \a inputs (`fillInputs`); a fit that fails
-/// ends the walk.
+/// ends the walk, its inputs 0.
 template <DetectorLayout Det, bool Shape>
-GPUhdi() void read(const Judging<Det>& in, Walk<Det>& walk, float* inputs)
+GPUhdi() void read(const Judging<Det>& in, Walk<Det>& walk, ReadScratch<Det>& scratch, float* inputs)
 {
-  ClusterEvidence evidence[maxChainLayers<Det>];
-  const auto fit = readEvidence<Det, Shape>(in, walk.now, evidence);
+  const auto fit = readEvidence<Det, Shape>(in, walk.now, scratch);
   walk.ended = fit.status != PropagationStatus::kOk;
   if (!walk.ended) {
     walk.passes = passesRoadChi2(*in.parameters, fit);
-    fillInputs<Det>(in, walk.now, fit, evidence, inputs);
+    fillInputs<Det>(in, walk.now, fit, scratch.evidence, inputs);
+  } else {
+    for (std::uint32_t k = 0; k < walk.now.count * kNClusterJudgeInputs<Det>; ++k) {
+      inputs[k] = 0.F;
+    }
   }
 }
 
@@ -516,15 +596,22 @@ GPUhdi() void drop(Walk<Det>& walk, const float* chances, float cut)
   }
 }
 
+/// \a fit of \a rows written as track \a track of \a tracks.
+template <DetectorLayout Det, typename Tracks>
+GPUhdi() void write(const Judging<Det>& in, const TrackFitResult& fit, const JudgedRows<Det>& rows, const Tracks& tracks, std::uint32_t track)
+{
+  writeFit(tracks, track, fit, rows.rows, static_cast<std::uint8_t>(rows.count), trackTimeBox(in.frame->measurements(), rows.rows.index, rows.count));
+  tracks.addedOutward[track] = static_cast<std::uint8_t>(rows.outward);
+  tracks.addedInward[track] = static_cast<std::uint8_t>(rows.inward);
+}
+
 /// \a kept, some of a track's clusters, fitted and written as track \a track of
 /// \a tracks. In double: the fit is stored.
 template <DetectorLayout Det, typename Tracks>
 GPUhdi() void rewrite(const Judging<Det>& in, const JudgedRows<Det>& kept, const Tracks& tracks, std::uint32_t track)
 {
   const auto fit = fitMeasurements(in.propagator, *in.geometry, o2::gtrk::detail::LinkSteps{}, RowChain<Det>{.frame = in.frame, .rows = kept.rows.index}, static_cast<std::int32_t>(kept.count), kinkBudget(*in.parameters));
-  writeFit(tracks, track, fit, kept.rows, static_cast<std::uint8_t>(kept.count), trackTimeBox(in.frame->measurements(), kept.rows.index, kept.count));
-  tracks.addedOutward[track] = static_cast<std::uint8_t>(kept.outward);
-  tracks.addedInward[track] = static_cast<std::uint8_t>(kept.inward);
+  write(in, fit, kept, tracks, track);
 }
 
 /// \a proposal, a follow's of a track, without the rows that are not among
@@ -549,6 +636,70 @@ GPUhdi() void keepInProposal(const JudgedRows<Det>& kept, FollowProposal<maxChai
   keep(proposal.inward, proposal.inwardCount);
 }
 
+/// Track \a track of \a tracks as \a walk leaves it, \a proposal its follow's,
+/// and what the model of the tracks reads of it into \a inputs
+/// (`kNJudgedTrackInputs`): its own inputs only where its fit is there.
+template <DetectorLayout Det, typename Tracks>
+GPUhdi() void settle(const Judging<Det>& in, const Walk<Det>& walk, const Tracks& tracks, std::uint32_t track, FollowProposal<maxChainLayers<Det>>& proposal, float* inputs)
+{
+  if (walk.kept.count != walk.whole) {
+    rewrite<Det>(in, walk.kept, tracks, track);
+    keepInProposal<Det>(walk.kept, proposal);
+  }
+  for (std::uint32_t k = 0; k < kNFollowedTrackInputs<Det>; ++k) {
+    inputs[k] = 0.F;
+  }
+  if (tracks.status[track] == PropagationStatus::kOk) {
+    followed_track::fillInputs<Det>(tracks, track, *in.frame, *in.geometry, in.propagator, inputs);
+  }
+  float* const found = inputs + kNFollowedTrackInputs<Det>;
+  found[0] = walk.doubts.worst;
+  found[1] = walk.doubts.sum;
+  found[2] = walk.doubts.worstBefore;
+  found[3] = walk.doubts.sumBefore;
+  found[4] = walk.doubts.dropped;
+}
+
+/// Where \a row is among \a rows, which hold it.
+template <DetectorLayout Det>
+[[nodiscard]] GPUhdi() std::uint32_t placeOf(const JudgedRows<Det>& rows, std::uint32_t row)
+{
+  std::uint32_t place = 0U;
+  while (place + 1U < rows.count && rows.rows.index[place] != row) {
+    ++place;
+  }
+  return place;
+}
+
+/// Track \a track of \a tracks, which has \a rows, fitted and written without
+/// its cluster \a place; false, and the track as it was, where the fit fails.
+template <DetectorLayout Det, typename Tracks>
+[[nodiscard]] GPUhdi() bool takeOut(const Judging<Det>& in, const JudgedRows<Det>& rows, std::uint32_t place, const Tracks& tracks, std::uint32_t track)
+{
+  const auto without = withoutRow(rows, place);
+  // The double solve: the fit is written as the track.
+  const auto fit = refitRows<ExactScalar>(*in.parameters, *in.frame, *in.geometry, in.propagator, o2::gtrk::detail::LinkSteps{}, without.rows.index, without.count, o2::gpu::CAMath::Max(static_cast<std::uint32_t>(tracks.kinks[track]), static_cast<std::uint32_t>(in.parameters->maxKinks)));
+  if (fit.status != PropagationStatus::kOk) {
+    return false;
+  }
+  write(in, fit, without, tracks, track);
+  return true;
+}
+
+/// \a rows with \a row, matched beyond their last one, behind them; false, and
+/// the rows as they were, where a track holds no more or the row is outside
+/// their time box.
+template <DetectorLayout Det, typename Columns>
+[[nodiscard]] GPUhdi() bool withMatched(const Columns& measurements, std::uint32_t row, JudgedRows<Det>& rows)
+{
+  if (rows.count == maxChainLayers<Det> || !trackTimeBox(measurements, rows.rows.index, rows.count).isCompatible(timeBoxAt(measurements, row))) {
+    return false;
+  }
+  rows.rows.index[rows.count++] = row;
+  ++rows.outward;
+  return true;
+}
+
 } // namespace cluster_judge
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS // the host stage, not in a kernel unit
@@ -564,12 +715,13 @@ inline constexpr std::uint32_t kBatch = 64U;
 template <DetectorLayout Det>
 void append(const Judging<Det>& in, Walk<Det>& walk, std::vector<float>& inputs)
 {
+  ReadScratch<Det> scratch;
   const auto first = static_cast<std::uint32_t>(inputs.size());
   inputs.resize(first + (walk.now.count * kNClusterJudgeInputs<Det>));
   if (in.parameters->shapeTest) {
-    read<Det, true>(in, walk, &inputs[first]);
+    read<Det, true>(in, walk, scratch, &inputs[first]);
   } else {
-    read<Det, false>(in, walk, &inputs[first]);
+    read<Det, false>(in, walk, scratch, &inputs[first]);
   }
   if (walk.ended) {
     inputs.resize(first);
@@ -671,20 +823,10 @@ class ClusterJudge
         std::vector<float> inputs;
         std::vector<float> chances;
         cluster_judge::judge<Det>(in, models.clusters, std::span{walks}, inputs, chances, [](std::uint32_t /*i*/, const auto& /*walk*/, const float* /*chances*/) {});
-        inputs.assign(walks.size() * std::size_t{kNJudgedTrackInputs<Det>}, 0.F);
+        inputs.resize(walks.size() * std::size_t{kNJudgedTrackInputs<Det>});
         chances.resize(walks.size());
         for (std::uint32_t i = 0; i < of.size(); ++i) {
-          const auto track = trackOffset + of[i];
-          if (walks[i].kept.count != walks[i].whole) {
-            cluster_judge::rewrite<Det>(in, walks[i].kept, view, track);
-            cluster_judge::keepInProposal<Det>(walks[i].kept, proposals[of[i]]);
-          }
-          float* const own = &inputs[i * kNJudgedTrackInputs<Det>];
-          if (view.status[track] == PropagationStatus::kOk) {
-            followed_track::fillInputs<Det>(view, track, *in.frame, *in.geometry, in.propagator, own);
-          }
-          const auto& found = walks[i].doubts;
-          std::ranges::copy(std::array{found.worst, found.sum, found.worstBefore, found.sumBefore, found.dropped}, own + kNFollowedTrackInputs<Det>);
+          cluster_judge::settle<Det>(in, walks[i], view, trackOffset + of[i], proposals[of[i]], &inputs[i * kNJudgedTrackInputs<Det>]);
         }
         if (!walks.empty()) {
           models.tracks.model->score(inputs, chances);
@@ -712,35 +854,20 @@ class ClusterJudge
       const auto view = tracks.view();
       const auto count = static_cast<std::uint32_t>(taken.size());
       free(taken, used);
-      const auto trackWith = [&](const TrackRow& row, std::uint32_t& place) {
-        const auto rows = cluster_judge::judgedRowsOf<Det>(view, row.track);
-        place = static_cast<std::uint32_t>(std::find(rows.rows.index, rows.rows.index + rows.count, row.row) - rows.rows.index);
-        return rows;
-      };
       BoundedVector<std::uint8_t> leaves(count, 0U, mMemoryPool.get());
       BoundedVector<JudgedRow> judged(mRowObserver ? count : 0U, mMemoryPool.get());
       forEachTask(count, [&](std::uint32_t i) {
         const auto track = taken[i].track;
-        std::uint32_t place = 0U;
-        const auto rows = trackWith(taken[i], place);
+        const auto rows = cluster_judge::judgedRowsOf<Det>(view, track);
+        const auto place = cluster_judge::placeOf(rows, taken[i].row);
         float chance = 0.F;
         const bool read = chanceOf(in, models.inactiveRows, rows, place, chance);
         if (read && mRowObserver) {
           judged[i] = {.judging = &in, .track = rows, .place = place, .iteration = iteration, .chance = chance, .matched = false};
         }
-        if (!read || !(chance < models.inactiveRows.cut)) {
-          return;
+        if (read && chance < models.inactiveRows.cut && cluster_judge::takeOut<Det>(in, rows, place, view, track)) {
+          leaves[i] = 1U;
         }
-        const auto without = cluster_judge::withoutRow(rows, place);
-        // The double solve: the fit is written as the track.
-        const auto fit = refitRows<ExactScalar>(*in.parameters, *in.frame, *in.geometry, in.propagator, detail::LinkSteps{}, without.rows.index, without.count, std::max(std::uint32_t{view.kinks[track]}, static_cast<std::uint32_t>(in.parameters->maxKinks)));
-        if (fit.status != PropagationStatus::kOk) {
-          return;
-        }
-        writeFit(view, track, fit, without.rows, static_cast<std::uint8_t>(without.count), trackTimeBox(in.frame->measurements(), without.rows.index, without.count));
-        view.addedOutward[track] = static_cast<std::uint8_t>(without.outward);
-        view.addedInward[track] = static_cast<std::uint8_t>(without.inward);
-        leaves[i] = 1U;
       });
       observe(judged);
       out = 0U;
@@ -785,14 +912,9 @@ class ClusterJudge
         const auto& measurements = in.frame->measurements();
         auto accepted = cluster_judge::judgedRowsOf<Det>(view, track);
         for (std::uint32_t i = firsts[k]; i < count && matched[i].track == track; ++i) {
-          if (accepted.count == kMaxClusters || !trackTimeBox(measurements, accepted.rows.index, accepted.count).isCompatible(timeBoxAt(measurements, matched[i].row))) {
-            continue;
-          }
           auto rows = accepted;
-          rows.rows.index[rows.count++] = matched[i].row;
-          ++rows.outward;
           float chance = 0.F;
-          if (!chanceOf(in, models.inactiveRows, rows, rows.count - 1U, chance)) {
+          if (!cluster_judge::withMatched<Det>(measurements, matched[i].row, rows) || !chanceOf(in, models.inactiveRows, rows, rows.count - 1U, chance)) {
             continue;
           }
           if (mRowObserver) {

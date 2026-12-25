@@ -239,7 +239,7 @@ struct RecoSettings {
   /// in it (ModelConditions.h), `TRK/Calib/ClusterJudge` say. Each iteration's
   /// tracks are then judged cluster by cluster after the follow (ClusterJudge.h),
   /// in place of its trim, iterationMinClustersAfterFollow and
-  /// the pT floors. On the host. Empty, the default, these.
+  /// the pT floors. On the host and on CUDA. Empty, the default, these.
   std::string mlClusterJudge;
 
   /// Requested width of one time slice [ps]. The actual width is rounded up

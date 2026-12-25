@@ -21,6 +21,7 @@
 #include "GenericTracking/Tracking/GPU/DeviceArena.h"
 #include "GenericTracking/Tracking/GPU/DeviceRuntime.h"
 #include "GenericTracking/Tracking/StageOutput.h"
+#include "GenericTracking/Tracking/TrackSelectionModel.h"
 
 #include <cstdint>
 #include <memory>
@@ -57,6 +58,23 @@ class DeviceTrackSelectionModel
 /// for an ONNX Runtime without CUDA, for a model it cannot run whole there and
 /// for a device without room for it.
 [[nodiscard]] std::unique_ptr<DeviceTrackSelectionModel> loadDeviceTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs, std::string_view backend, std::int32_t device);
+
+/// `CutModel` on a device.
+struct DeviceCutModel {
+  std::shared_ptr<DeviceTrackSelectionModel> model;
+  float cut = 0.F;
+};
+
+/// `ClusterJudgeModels` on a device.
+struct DeviceClusterJudgeModels {
+  DeviceCutModel clusters;
+  DeviceCutModel tracks;
+  DeviceCutModel inactiveRows;
+};
+
+/// `loadClusterJudgeModels` for device \a device of the GPU backend \a backend,
+/// each model as `loadDeviceTrackSelectionModel`'s, which says where that throws.
+[[nodiscard]] std::shared_ptr<const DeviceClusterJudgeModels> loadDeviceClusterJudgeModels(const ClusterJudgeFiles& files, std::uint32_t nClusterInputs, std::uint32_t nTrackInputs, bool inactiveLayers, std::string_view backend, std::int32_t device);
 
 } // namespace o2::gtrk
 

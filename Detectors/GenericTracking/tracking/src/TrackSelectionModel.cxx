@@ -83,6 +83,15 @@ void requireShape(o2::ml::OrtModel& model, std::uint32_t nInputs, std::string_vi
   }
 }
 
+/// What \a model's file holds under \a key in its metadata; empty where it does
+/// not.
+std::string metadataOf(o2::ml::OrtModel& model, const char* key)
+{
+  const Ort::AllocatorWithDefaultOptions allocator;
+  const auto value = model.getSession()->GetModelMetadata().LookupCustomMetadataMapAllocated(key, allocator);
+  return value ? std::string{value.get()} : std::string{};
+}
+
 class OnnxTrackSelectionModel final : public TrackSelectionModel
 {
  public:
@@ -97,13 +106,7 @@ class OnnxTrackSelectionModel final : public TrackSelectionModel
     mOutput = mModel.getSession()->GetOutputNameAllocated(0, allocator).get();
   }
 
-  /// What the file's metadata hold under \a key; empty where they do not.
-  [[nodiscard]] std::string metadata(const char* key) const
-  {
-    const Ort::AllocatorWithDefaultOptions allocator;
-    const auto value = mModel.getSession()->GetModelMetadata().LookupCustomMetadataMapAllocated(key, allocator);
-    return value ? std::string{value.get()} : std::string{};
-  }
+  [[nodiscard]] std::string metadata(const char* key) const { return metadataOf(mModel, key); }
 
   void score(std::vector<float>& inputs, std::span<float> scores) const final
   {
@@ -129,7 +132,7 @@ class OnnxTrackSelectionModel final : public TrackSelectionModel
 class CUDATrackSelectionModel final : public DeviceTrackSelectionModel
 {
  public:
-  CUDATrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs, std::int32_t device) : mNInputs(nInputs)
+  CUDATrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs, std::int32_t device, std::string_view name = "track selection") : mNInputs(nInputs)
   {
     mModel.init({{"model-path", kNoPath}, {"device-type", "CUDA"}, {"enable-optimizations", "99"}, {"logging-level", "2"}});
     // TF32 keeps ten bits of the products' mantissa: without it the scores
@@ -142,7 +145,7 @@ class CUDATrackSelectionModel final : public DeviceTrackSelectionModel
     session.AddConfigEntry(kOrtSessionOptionsDisableCPUEPFallback, "1");
     *mModel.getMemoryInfo() = Ort::MemoryInfo("Cuda", OrtAllocatorType::OrtDeviceAllocator, device, OrtMemType::OrtMemTypeDefault);
     startSession(mModel, onnx);
-    requireShape(mModel, nInputs);
+    requireShape(mModel, nInputs, name);
     // The first batch loads the libraries' kernels and allocates the session's
     // tensors; every later one is of the same size and takes the same memory.
     mAllocator = std::make_unique<Ort::Allocator>(*mModel.getSession(), *mModel.getMemoryInfo());
@@ -150,6 +153,8 @@ class CUDATrackSelectionModel final : public DeviceTrackSelectionModel
     mScores = std::make_unique<Ort::MemoryAllocation>(mAllocator->GetAllocation(std::size_t{kBatch} * sizeof(float)));
     mModel.inference<float, float>(static_cast<float*>(mInputs->get()), std::int64_t{kBatch}, static_cast<float*>(mScores->get()));
   }
+
+  [[nodiscard]] std::string metadata(const char* key) { return metadataOf(mModel, key); }
 
   [[nodiscard]] StageStatus score(DeviceRuntime& runtime, DeviceArena& /*arena*/, DeviceStream& stream, float* inputs, std::uint32_t records, float* scores) final
   {
@@ -183,18 +188,10 @@ class CUDATrackSelectionModel final : public DeviceTrackSelectionModel
   std::unique_ptr<Ort::MemoryAllocation> mScores;
 };
 
-} // namespace
-
-std::shared_ptr<const TrackSelectionModel> loadTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs)
-{
-  try {
-    return std::make_shared<const OnnxTrackSelectionModel>(onnx, nInputs);
-  } catch (const Ort::Exception& error) {
-    throw std::runtime_error(std::format("the track selection model: {}", error.what()));
-  }
-}
-
-std::shared_ptr<const ClusterJudgeModels> loadClusterJudgeModels(const ClusterJudgeFiles& files, std::uint32_t nClusterInputs, std::uint32_t nTrackInputs, bool inactiveLayers)
+/// The judge's models of \a files (`loadClusterJudgeModels`), each one's
+/// \a make(onnx, nInputs, name).
+template <typename Models, typename Make>
+std::shared_ptr<const Models> judgeModels(const ClusterJudgeFiles& files, std::uint32_t nClusterInputs, std::uint32_t nTrackInputs, bool inactiveLayers, const Make& make)
 {
   std::string set;
   const auto load = [&](ClusterJudgeRole which, std::uint32_t nInputs) {
@@ -205,7 +202,7 @@ std::shared_ptr<const ClusterJudgeModels> loadClusterJudgeModels(const ClusterJu
       throw std::runtime_error(std::format("no {} model", name));
     }
     try {
-      auto model = std::make_shared<const OnnxTrackSelectionModel>(onnx, nInputs, name);
+      auto model = make(onnx, nInputs, name);
       if (const auto found = model->metadata("role"); found != role) {
         throw std::runtime_error(std::format("the {} model: its file says role \"{}\"", name, found));
       }
@@ -220,16 +217,32 @@ std::shared_ptr<const ClusterJudgeModels> loadClusterJudgeModels(const ClusterJu
       if (error != std::errc{} || end != text.data() + text.size() || !(cut > 0.F && cut < 1.F)) {
         throw std::runtime_error(std::format("the {} model: the cut \"{}\" in its file is not between 0 and 1", name, text));
       }
-      return CutModel{.model = std::move(model), .cut = cut};
+      return decltype(Models::clusters){.model = std::move(model), .cut = cut};
     } catch (const Ort::Exception& failed) {
       throw std::runtime_error(std::format("the {} model: {}", name, failed.what()));
     }
   };
-  ClusterJudgeModels models{.clusters = load(ClusterJudgeRole::kClusters, nClusterInputs), .tracks = load(ClusterJudgeRole::kTracks, nTrackInputs), .inactiveRows = {}};
+  Models models{.clusters = load(ClusterJudgeRole::kClusters, nClusterInputs), .tracks = load(ClusterJudgeRole::kTracks, nTrackInputs), .inactiveRows = {}};
   if (inactiveLayers) {
     models.inactiveRows = load(ClusterJudgeRole::kInactiveRows, nClusterInputs);
   }
-  return std::make_shared<const ClusterJudgeModels>(std::move(models));
+  return std::make_shared<const Models>(std::move(models));
+}
+
+} // namespace
+
+std::shared_ptr<const TrackSelectionModel> loadTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs)
+{
+  try {
+    return std::make_shared<const OnnxTrackSelectionModel>(onnx, nInputs);
+  } catch (const Ort::Exception& error) {
+    throw std::runtime_error(std::format("the track selection model: {}", error.what()));
+  }
+}
+
+std::shared_ptr<const ClusterJudgeModels> loadClusterJudgeModels(const ClusterJudgeFiles& files, std::uint32_t nClusterInputs, std::uint32_t nTrackInputs, bool inactiveLayers)
+{
+  return judgeModels<ClusterJudgeModels>(files, nClusterInputs, nTrackInputs, inactiveLayers, [](std::span<const char> onnx, std::uint32_t nInputs, std::string_view name) { return std::make_shared<const OnnxTrackSelectionModel>(onnx, nInputs, name); });
 }
 
 std::unique_ptr<DeviceTrackSelectionModel> loadDeviceTrackSelectionModel(std::span<const char> onnx, std::uint32_t nInputs, std::string_view backend, std::int32_t device)
@@ -242,6 +255,14 @@ std::unique_ptr<DeviceTrackSelectionModel> loadDeviceTrackSelectionModel(std::sp
   } catch (const Ort::Exception& error) {
     throw std::runtime_error(std::format("the track selection model on CUDA: {}", error.what()));
   }
+}
+
+std::shared_ptr<const DeviceClusterJudgeModels> loadDeviceClusterJudgeModels(const ClusterJudgeFiles& files, std::uint32_t nClusterInputs, std::uint32_t nTrackInputs, bool inactiveLayers, std::string_view backend, std::int32_t device)
+{
+  if (backend != "CUDA") {
+    throw std::runtime_error(std::format("the cluster judge (GTRKReco<DET>.mlClusterJudge) runs on the host and on CUDA, not on {}", backend));
+  }
+  return judgeModels<DeviceClusterJudgeModels>(files, nClusterInputs, nTrackInputs, inactiveLayers, [&](std::span<const char> onnx, std::uint32_t nInputs, std::string_view name) { return std::make_shared<CUDATrackSelectionModel>(onnx, nInputs, device, name); });
 }
 
 } // namespace o2::gtrk

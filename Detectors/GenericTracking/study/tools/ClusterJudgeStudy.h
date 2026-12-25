@@ -91,7 +91,10 @@ class JudgingInputs
 template <DetectorLayout Det>
 TrackFitResult readEvidence(const cluster_judge::Judging<Det>& in, const cluster_judge::JudgedRows<Det>& track, cluster_judge::ClusterEvidence* out)
 {
-  return in.parameters->shapeTest ? cluster_judge::readEvidence<Det, true>(in, track, out) : cluster_judge::readEvidence<Det, false>(in, track, out);
+  cluster_judge::ReadScratch<Det> scratch;
+  const auto fit = in.parameters->shapeTest ? cluster_judge::readEvidence<Det, true>(in, track, scratch) : cluster_judge::readEvidence<Det, false>(in, track, scratch);
+  std::copy_n(scratch.evidence, track.count, out);
+  return fit;
 }
 
 /// `cluster_judge::ClusterEvidence` as it is written, with the truth.

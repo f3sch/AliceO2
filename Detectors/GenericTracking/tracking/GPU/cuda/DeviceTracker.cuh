@@ -41,6 +41,7 @@
 #ifndef GTRK_TRACKING_GPU_DEVICETRACKER_CUH_
 #define GTRK_TRACKING_GPU_DEVICETRACKER_CUH_
 
+#include "ClusterJudgeGlue.cuh"
 #include "ContinuationGlue.cuh"
 #include "DeviceAlgorithms.cuh"
 #include "FlatStage.cuh"
@@ -53,6 +54,7 @@
 #include "TrackSelectionGlue.cuh"
 #include "TrackerBodies.cuh"
 
+#include "GenericTracking/Tracking/ClusterJudge.h"
 #include "GenericTracking/Tracking/Definitions.h"
 #include "GenericTracking/Tracking/ElementFunctors.h"
 #include "GenericTracking/Tracking/Follow.h"
@@ -173,6 +175,13 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
   }
 
   void setTrackSelectionModel(std::shared_ptr<DeviceTrackSelectionModel> model) final { mTrackSelectionModel = std::move(model); }
+  void setClusterJudge(std::shared_ptr<const DeviceClusterJudgeModels> models) final
+  {
+    if (models && (!models->clusters.model || !models->tracks.model || (models->inactiveRows.model != nullptr) != (Detector<Det>::inactiveLayers != 0U))) {
+      throw std::invalid_argument("the cluster judge needs a model of the clusters, one of the tracks, and one of the inactive layers' rows for a layout that has them and for no other");
+    }
+    mClusterJudgeModels = std::move(models);
+  }
 
   void attach(DeviceBlock block) final
   {
@@ -194,6 +203,9 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
 
   [[nodiscard]] StageStatus configureRun(std::span<const IterationParameters<Det>> iterations, const TrackingGeometry<Det>& geometry, const Propagator& propagator) final
   {
+    if (mClusterJudgeModels && std::ranges::none_of(iterations, [](const auto& parameters) { return parameters.follow; })) {
+      throw std::invalid_argument("the cluster judge judges the tracks after the follow, and no iteration follows");
+    }
     mStream.synchronize();
     closeFrom(Scope::kRun);
     if (!mParameters.allocate(mArena, iterations.size()) || !mPathEnds.allocate(mArena, iterations.size()) || !mGeometry.allocate(mArena)) {
@@ -630,7 +642,19 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
       for (const auto at : byTrack) {
         mMatched.push_back({.track = hostTracks[at], .row = hostRows[at]});
       }
-      return StageStatus::kComplete;
+      if (!mClusterJudgeModels) {
+        return StageStatus::kComplete;
+      }
+      // Those the cluster judge refuses out again (the host: ClusterJudge::refuse).
+      DeviceSpan<std::uint8_t> allFree;
+      if (!allFree.allocate(mArena, rows, ArenaEnd::kScratch)) {
+        return StageStatus::kOutOfMemory;
+      }
+      cluster_judge_glue::Shapes shapes;
+      for (std::uint32_t iteration = 0; iteration < mIterationCount; ++iteration) {
+        (mHostParameters[iteration].shapeTest ? shapes.with : shapes.without) = true;
+      }
+      return cluster_judge_glue::refuse<Det>(judgePlace(readbacks), judging(0U, mUsed, allFree), shapes, *mClusterJudgeModels, all.view(), mMatched, kSlots, mUsed.data());
     }
   }
 
@@ -1284,25 +1308,50 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
     // (`follow::runSequence`), its bids in the rounds' slots. The host's
     // priority, trackCount - (trackOffset + track), is the iteration's count
     // less the track.
-    if (hostParameters.follow && trackCount != 0U) {
+    // The cluster judge after it (the host: ClusterJudge::run), on the mask the
+    // follow found.
+    const bool judged = mClusterJudgeModels != nullptr && followCount != 0U;
+    DeviceSpan<float> scores;
+    if (followCount != 0U) {
+      DeviceSpan<std::uint8_t> before;
+      if (judged) {
+        if (!before.allocate(mArena, rows) || !scores.allocate(mArena, trackCount)) {
+          return StageStatus::kOutOfMemory;
+        }
+        mRuntime->copyOnDevice(before.data(), std::as_const(working).data(), rows, mStream);
+      }
       runFollow(mIteration, tracks, trackCount, false, proposals.data(), followRows, followCounts, selected.slots, rows, working);
+      if (judged) {
+        auto scratch = mArena.scope(ArenaEnd::kScratch);
+        DeviceSpan<std::uint8_t> allFree;
+        if (!allFree.allocate(mArena, rows, ArenaEnd::kScratch)) {
+          return StageStatus::kOutOfMemory;
+        }
+        status = cluster_judge_glue::run<Det>(judgePlace(report.readbacks), judging(mIteration, before, allFree), hostParameters.shapeTest, *mClusterJudgeModels, tracks.view(), trackCount, proposals.data(), scores.data());
+        if (status != StageStatus::kComplete) {
+          return status;
+        }
+      }
     }
 
     // The drop after the follow (the host: Tracker::dropTracks): the
-    // iteration's tracks whose refit failed or below a length or a pT floor
-    // after the follow dropped, the kept ones and their proposals compacted, and the mask
+    // iteration's tracks whose refit failed, or which are below a length or a
+    // pT floor after the follow or below the judge's cut, dropped, the kept ones and their proposals compacted, and the mask
     // rebuilt as the one before the selection plus the kept tracks' rows as
     // the follow left them. Any refit may fail, so it runs in every iteration.
     Index keptCount = trackCount;
     if (trackCount != 0U) {
       auto scratch = mArena.scope(ArenaEnd::kScratch);
       DeviceSpan<Index> kept;
-      status = algorithms::selectIndices(*mRuntime, mArena, mStream, trackCount, KeptAfterFollow<Det>{parameters, std::as_const(tracks).view().count, std::as_const(tracks).view().state, std::as_const(tracks).view().status}, kept, keptCount, ArenaEnd::kScratch);
+      const auto view = std::as_const(tracks).view();
+      const auto keep = [&](const auto& predicate) { return algorithms::selectIndices(*mRuntime, mArena, mStream, trackCount, predicate, kept, keptCount, ArenaEnd::kScratch); };
+      status = judged ? keep(KeptByScore{.status = view.status, .scores = std::as_const(scores).data(), .least = mClusterJudgeModels->tracks.cut}) : keep(KeptAfterFollow<Det>{parameters, view.count, view.state, view.status});
       ++report.readbacks;
       if (status != StageStatus::kComplete) {
         return status;
       }
-      if (keptCount != trackCount) {
+      // A judged track may be kept without some of its rows.
+      if (keptCount != trackCount || judged) {
         DeviceSpan<std::uint8_t> cut;
         if (!keepTracks(kept, keptCount, tracks, proposals, followCount != 0U) || !cut.allocate(mArena, rows)) {
           return StageStatus::kOutOfMemory;
@@ -1929,7 +1978,19 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
       return status;
     }
     algorithms::forEach(*mRuntime, mStream, taken, inactive::Apply<Det, View>{.iteration = parameters, .timeFrame = std::as_const(mFrame).data(), .trackingGeometry = std::as_const(mGeometry).data(), .propagator = mPropagator, .tracks = view, .candidates = std::as_const(candidates).data(), .choices = std::as_const(choices).data(), .order = std::as_const(order).data(), .used = working.data()});
-    return StageStatus::kComplete;
+    if (!mClusterJudgeModels) {
+      return StageStatus::kComplete;
+    }
+    // Those the cluster judge finds unlikely out again (the host: ClusterJudge::takeOut).
+    auto scratch = mArena.scope(ArenaEnd::kScratch);
+    DeviceSpan<std::uint8_t> allFree;
+    if (!allFree.allocate(mArena, working.size(), ArenaEnd::kScratch)) {
+      return StageStatus::kOutOfMemory;
+    }
+    Index out = 0U;
+    status = cluster_judge_glue::takeOut<Det>(judgePlace(report.readbacks), judging(mIteration, working, allFree), mHostParameters[mIteration].shapeTest, *mClusterJudgeModels, view, std::as_const(candidates).data(), std::as_const(choices).data(), std::as_const(order).data(), taken, working.data(), out);
+    taken -= out;
+    return status;
   }
 
   /// The recovery pass of iteration \a successor over every track so far --
@@ -2049,7 +2110,30 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
                                                                                                  .rows = followRows.data(),
                                                                                                  .counts = followCounts.data(),
                                                                                                  .occupancy = occupancy(),
+                                                                                                 .trim = mClusterJudgeModels == nullptr,
                                                                                                });
+  }
+
+  /// Where the cluster judge runs, its readbacks counted into \a readbacks.
+  [[nodiscard]] cluster_judge_glue::Place judgePlace(std::uint32_t& readbacks) { return {.runtime = *mRuntime, .arena = mArena, .stream = mStream, .readbacks = readbacks}; }
+
+  /// What the tracks of iteration \a iteration are judged with (the host's
+  /// `Tracker::judging`): \a used the mask, \a allFree set to one with every row
+  /// free.
+  [[nodiscard]] cluster_judge::Judging<Det> judging(std::uint32_t iteration, const DeviceSpan<std::uint8_t>& used, DeviceSpan<std::uint8_t>& allFree)
+  {
+    mRuntime->fill(allFree.data(), kFree, allFree.size(), mStream);
+    return {
+      .parameters = std::as_const(mParameters).data() + iteration,
+      .frame = std::as_const(mFrame).data(),
+      .geometry = std::as_const(mGeometry).data(),
+      .propagator = mPropagator,
+      .used = used.data(),
+      .allFree = std::as_const(allFree).data(),
+      .maxCandidateWidthPS = std::as_const(mLayerMaxWidthPS).data(),
+      .cells = mSensorCells,
+      .occupancy = occupancy(),
+    };
   }
 
   /// `requireTimeframe`, and no iteration open: \a call names the caller.
@@ -2160,7 +2244,8 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
   GpuStage<TrackletT> mTrackletStage;
   GpuStage<NeighbourT> mNeighbourStage;
   GpuStage<TrackSelectionRecordOf<kMaxClusters>::template RecordT> mRecordStage;
-  std::shared_ptr<DeviceTrackSelectionModel> mTrackSelectionModel; ///< scores the selections' records; null, the quality order
+  std::shared_ptr<DeviceTrackSelectionModel> mTrackSelectionModel;     ///< scores the selections' records; null, the quality order
+  std::shared_ptr<const DeviceClusterJudgeModels> mClusterJudgeModels; ///< judge the tracks after the follow; null, its trim
   GpuStage<PartnerProposal::template RecordT> mPartnerStage;
   GpuStage<join::PairCandidate::template RecordT> mJoinStage;
   GpuStage<looper::PairCandidate::template RecordT> mLooperStage;

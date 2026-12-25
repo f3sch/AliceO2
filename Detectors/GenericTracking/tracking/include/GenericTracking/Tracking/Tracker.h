@@ -1102,9 +1102,7 @@ class Tracker
     // loop's result, in parallel).
     const KeptAfterFollow<Det> keep{.parameters = &parameters, .count = view.count + trackOffset, .state = view.state + trackOffset, .status = view.status + trackOffset};
     if (judged) {
-      const auto scores = mClusterJudge.scores();
-      const float least = mClusterJudgeModels->tracks.cut;
-      host_algorithms::compactIndices(forEach, count, chunk, [&](std::uint32_t at) { return keep.status[at] == PropagationStatus::kOk && scores[at] >= least; }, mKeptTracks);
+      host_algorithms::compactIndices(forEach, count, chunk, KeptByScore{.status = keep.status, .scores = mClusterJudge.scores().data(), .least = mClusterJudgeModels->tracks.cut}, mKeptTracks);
     } else {
       host_algorithms::compactIndices(forEach, count, chunk, keep, mKeptTracks);
     }

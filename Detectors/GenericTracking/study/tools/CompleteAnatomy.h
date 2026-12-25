@@ -5270,7 +5270,7 @@ class CompleteAnatomy
     {
       keep(index, state, factors, false);
     }
-    void state(PropagationDirection /*direction*/, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors) const { keep(index, state, factors, true); }
+    void state(PropagationDirection /*direction*/, std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, const o2::gtrk::detail::PassReference& /*reference*/) const { keep(index, state, factors, true); }
 
    private:
     void keep(std::int32_t index, const BoundParameters& state, const CovarianceFactors& factors, bool determined) const

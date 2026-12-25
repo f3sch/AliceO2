@@ -619,7 +619,7 @@ class FollowStage : private follow::RateInputs<Rate>
   using Branch = follow::Branch<kMaxClusters>;
   using Child = follow::DensityChild;
 
-  FollowStage(const IterationParameters<Det>* parameters, const TimeFrame<Det>* frame, const TrackingGeometry<Det>* geometry, const Propagator& propagator, TrackView tracks, const std::uint8_t* used, const std::uint32_t* maxCandidateWidthPS, SensorCellsView cells, Proposal* proposals, bool inward, std::uint32_t trackOffset, follow::LayerOccupancy occupancy = {})
+  GPUhdi() FollowStage(const IterationParameters<Det>* parameters, const TimeFrame<Det>* frame, const TrackingGeometry<Det>* geometry, const Propagator& propagator, TrackView tracks, const std::uint8_t* used, const std::uint32_t* maxCandidateWidthPS, SensorCellsView cells, Proposal* proposals, bool inward, std::uint32_t trackOffset, follow::LayerOccupancy occupancy = {})
     : follow::RateInputs<Rate>(occupancy),
       mParameters(parameters),
       mFrame(frame),
