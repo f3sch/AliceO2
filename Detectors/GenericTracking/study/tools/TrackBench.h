@@ -829,29 +829,67 @@ Checkpoint readCheckpoint(const std::string& path, std::span<const IterationSett
   return state;
 }
 
-/// The follow's rows of \a iteration's own tracks, inward and outward, into
-/// \a followed by track (for --fakes-out).
+/// A row on a track as the track's iteration left it.
+struct TakenRow {
+  std::uint32_t row = 0U;
+  std::uint8_t part = 0U; ///< 0 the road, 1 added inward, 2 outward
+};
+/// The rows every iteration's own tracks took, ascending by row.
+using TakenRows = std::vector<std::vector<TakenRow>>;
+
+/// The rows of \a iteration's own tracks, as it leaves them, into \a taken (for
+/// --fakes-out): later iterations reorder, join and extend the tracks, and may
+/// share a track's innermost row.
 template <typename Observation>
-void recordFollowed(const Observation& iteration, std::vector<std::array<std::uint8_t, 2>>& followed)
+void recordTakenRows(const Observation& iteration, TakenRows& taken)
 {
   if (iteration.iteration == 0U) {
-    followed.clear();
+    taken.clear();
   }
-  followed.resize(iteration.tracks->size());
-  for (std::uint32_t i = 0; i < iteration.proposals.size(); ++i) {
-    followed[iteration.trackOffset + i] = {iteration.proposals[i].inwardCount, iteration.proposals[i].outwardCount};
+  taken.resize(iteration.iteration + 1U);
+  auto& rows = taken.back();
+  const auto view = iteration.tracks->view();
+  for (std::uint32_t track = 0; track < iteration.tracks->size(); ++track) {
+    if (view.iteration[track] != iteration.iteration) {
+      continue;
+    }
+    const std::uint32_t count = view.count[track];
+    for (std::uint32_t i = 0; i < count; ++i) {
+      std::uint8_t part = 0U;
+      if (i < view.addedInward[track]) {
+        part = 1U;
+      } else if (i >= count - view.addedOutward[track]) {
+        part = 2U;
+      }
+      rows.push_back({.row = view.clusters[track].index[i], .part = part});
+    }
   }
+  std::ranges::sort(rows, {}, &TakenRow::row);
+}
+
+/// The part of \a row, on \a layer, on a track whose iteration took \a taken: as
+/// recorded, 3 if it came after the road's fit in another way -- on an inactive
+/// layer between the road's, or after the iteration.
+template <DetectorLayout Det>
+[[nodiscard]] std::uint32_t partOf(std::span<const TakenRow> taken, std::uint32_t row, LayerID layer)
+{
+  const auto found = std::ranges::lower_bound(taken, row, {}, &TakenRow::row);
+  if (found == taken.end() || found->row != row || (found->part == 0U && Detector<Det>::isInactiveLayer(layer))) {
+    return 3U;
+  }
+  return found->part;
 }
 
 /// Every track of the last run against \a truth, for the study of the
 /// follow's fakes: one `T` line per
-/// track -- iteration, clusters, its own iteration's follow's rows inward and
-/// outward (\a followed, from the iteration observer) and the earlier
-/// iterations' follows' (`followEarlier`: what the track added beyond its
-/// own follow's), good (1) or not, its majority particle's rows on it, then
-/// of the rows not carrying that particle those in the road, its follow's
-/// inward, outward and the earlier follows', and how many of them carry no
-/// particle at all;
+/// track -- iteration, clusters, the rows its own iteration added inward and
+/// outward, by its follow or on an inactive layer (\a taken, from the
+/// iteration observer), and those added otherwise (`partOf`: on an inactive
+/// layer between the road's, by a later follow, a join, as an overlap partner,
+/// by the last match), good (1) or not, its
+/// majority particle's rows on it, then of the rows not carrying that particle
+/// those in the road, its own iteration's inward, outward and the later ones',
+/// and how many of them carry no particle at all;
 /// then the majority particle (0 for noise only), its origin (0 primary, 1
 /// decay, 2 material, 3 none), pT, whether it is a findable physical
 /// primary, its rows in the frame, of them held by a good track of its own,
@@ -866,7 +904,7 @@ void recordFollowed(const Observation& iteration, std::vector<std::array<std::ui
 /// layers its rows sit on.
 /// A fake has a `W` line per wrong row: the track, the row's position on it
 /// and the road's first and end positions, its layer, its part (0 road, 1
-/// follow inward, 2 outward, 3 earlier follows), whether it carries no
+/// added inward, 2 outward, 3 otherwise), whether it carries no
 /// particle, its first particle, that one's origin and pT and whether it has
 /// a good track, then the majority particle's rows on that layer: how many,
 /// free, held by a good track of its own, held by another track; then the
@@ -876,7 +914,7 @@ void recordFollowed(const Observation& iteration, std::vector<std::array<std::ui
 /// of the wrong row's particle and of that one's mother, and the wrong row's
 /// particle's production radius [cm] (for the road fakes).
 template <DetectorLayout Det, typename StagesOf, typename RecordChi2>
-void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const study::TrackingTruth& truth, const study::ComparisonSettings& settings, const TimeFrame<Det>& frame, const std::vector<std::array<std::uint8_t, 2>>& followed, StagesOf stagesOf, RecordChi2 recordChi2)
+void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const study::TrackingTruth& truth, const study::ComparisonSettings& settings, const TimeFrame<Det>& frame, const TakenRows& taken, StagesOf stagesOf, RecordChi2 recordChi2)
 {
   auto out = openOutput(path);
   const auto view = tracks.tracks().view();
@@ -901,13 +939,20 @@ void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const st
   for (std::uint32_t track = 0; track < rows.size(); ++track) {
     const auto& own = rows[track];
     const auto count = static_cast<std::uint32_t>(own.size());
-    // The rows in order: the earlier follows' inward, the own follow's
-    // inward, the road, the own follow's outward, the earlier follows'
-    // outward.
-    const std::uint32_t followIn = track < followed.size() ? followed[track][0] : 0U;
-    const std::uint32_t followOut = track < followed.size() ? followed[track][1] : 0U;
-    const std::uint32_t earlierIn = view.addedInward[track] >= followIn ? view.addedInward[track] - followIn : 0U;
-    const std::uint32_t earlierOut = view.addedOutward[track] >= followOut ? view.addedOutward[track] - followOut : 0U;
+    std::vector<std::uint32_t> parts(count);
+    std::array<std::uint32_t, 4> partCounts{};
+    std::vector<std::uint32_t> road;
+    std::uint32_t roadBegin = count;
+    std::uint32_t roadEnd = count;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      parts[i] = partOf<Det>(taken[view.iteration[track]], own[i], truth.rows[own[i]].layer);
+      ++partCounts[parts[i]];
+      if (parts[i] == 0U) {
+        roadBegin = road.empty() ? i : roadBegin;
+        roadEnd = i + 1U;
+        road.push_back(own[i]);
+      }
+    }
     const auto majority = majorityParticle(truth.rows, own);
     std::array<std::uint32_t, 4> wrong{};
     std::uint32_t noise = 0U;
@@ -918,16 +963,8 @@ void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const st
       if (majority.particle != kNoTrackParticle && at.carries(majority.particle)) {
         continue;
       }
-      std::uint32_t part = 0U; // the road
-      if (i < earlierIn || i >= count - earlierOut) {
-        part = 3U;
-      } else if (i < earlierIn + followIn) {
-        part = 1U;
-      } else if (i >= count - earlierOut - followOut) {
-        part = 2U;
-      }
-      ++wrong[part];
-      wrongRows.emplace_back(i, part);
+      ++wrong[parts[i]];
+      wrongRows.emplace_back(i, parts[i]);
       noise += at.count == 0U ? 1U : 0U;
       if (firstWrongLayer < 0) {
         firstWrongLayer = at.layer;
@@ -956,7 +993,7 @@ void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const st
         (goodOf[by] == majority.particle ? heldGood : heldOther) += 1U;
       }
     }
-    out << std::format("T {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {:.4f} {} {} {} {} {}", static_cast<std::int32_t>(view.iteration[track]), count, followIn, followOut, earlierIn + earlierOut, goodOf[track] != kNoTrackParticle ? 1 : 0, majority.carried, wrong[0], wrong[1], wrong[2], wrong[3], noise, majority.particle == kNoTrackParticle ? 0U : majority.particle, origin, findable, static_cast<double>(pt), total, heldGood, heldOther, firstWrongLayer, track);
+    out << std::format("T {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {:.4f} {} {} {} {} {}", static_cast<std::int32_t>(view.iteration[track]), count, partCounts[1], partCounts[2], partCounts[3], goodOf[track] != kNoTrackParticle ? 1 : 0, majority.carried, wrong[0], wrong[1], wrong[2], wrong[3], noise, majority.particle == kNoTrackParticle ? 0U : majority.particle, origin, findable, static_cast<double>(pt), total, heldGood, heldOther, firstWrongLayer, track);
     out << std::format(" {:.6g}", static_cast<double>(view.chi2[track]));
     const auto stages = majority.particle == kNoTrackParticle ? std::nullopt : stagesOf(majority.particle, view.iteration[track]);
     for (std::uint32_t stage = 0; stage < 5U; ++stage) {
@@ -966,9 +1003,7 @@ void writeFakes(const std::string& path, const TrackStore<Det>& tracks, const st
     for (std::uint32_t reason = 0; reason < study::kPairLosses; ++reason) {
       out << ' ' << (stages ? static_cast<std::int64_t>(stages->lostPairs[reason]) : -1);
     }
-    const std::uint32_t roadBegin = earlierIn + followIn;
-    const std::uint32_t roadEnd = count - earlierOut - followOut;
-    const auto ownRecord = recordChi2(view.iteration[track], std::span<const std::uint32_t>{own}.subspan(roadBegin, roadEnd - roadBegin));
+    const auto ownRecord = recordChi2(view.iteration[track], std::span<const std::uint32_t>{road});
     out << std::format(" {:.6g} {:.6g}", stages ? static_cast<double>(stages->recordChi2) : -1., ownRecord ? static_cast<double>(*ownRecord) : -1.);
     const auto majorityFound = truth.particles.find(majority.particle);
     std::uint64_t layerBits = layerMaskOf(truth.rows, own);
@@ -1899,11 +1934,11 @@ std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, c
   return status;
 }
 
-/// The truth studies that watch every iteration: the follow's rows per track for --fakes-out and the follow's
+/// The truth studies that watch every iteration: where each row was taken for --fakes-out and the follow's
 /// replay for --follow-steps and --follow-stops.
 template <DetectorLayout Det>
 struct IterationStudies {
-  std::vector<std::array<std::uint8_t, 2>> followed;
+  TakenRows taken;
   std::optional<FollowAnatomy<Det, o2::base::MatLayerCylSet>> follow;
   std::optional<study::JoinStudy<Det>> join;
   bool fakes = false;
@@ -1929,7 +1964,7 @@ struct IterationStudies {
       follow->observe(iteration, parameters, frame, geometry, material, propagator);
     }
     if (fakes) {
-      recordFollowed(iteration, followed);
+      recordTakenRows(iteration, taken);
     }
   }
 };
@@ -2014,10 +2049,10 @@ void printMaterialCheck(const TrackStore<Det>& tracks, const TimeFrame<Det>& fra
 /// The last run's truth studies the options ask for: the fakes, the rows'
 /// rate (on \a arena), the clones, the rows and the clone joins.
 template <DetectorLayout Det, typename ParametersOf, typename StagesOf, typename RecordChi2>
-void writeTruthStudies(const Options& options, const TrackStore<Det>& tracks, const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& tracking, const Propagator& propagator, const std::vector<std::array<std::uint8_t, 2>>& followed, ParametersOf parametersOf, StagesOf stagesOf, RecordChi2 recordChi2, detail::TaskArena& arena)
+void writeTruthStudies(const Options& options, const TrackStore<Det>& tracks, const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& tracking, const Propagator& propagator, const TakenRows& taken, ParametersOf parametersOf, StagesOf stagesOf, RecordChi2 recordChi2, detail::TaskArena& arena)
 {
   if (!options.fakesOut.empty()) {
-    writeFakes<Det>(options.fakesOut, tracks, truth, comparison, frame, followed, stagesOf, recordChi2);
+    writeFakes<Det>(options.fakesOut, tracks, truth, comparison, frame, taken, stagesOf, recordChi2);
   }
   if (!options.rowRate.empty()) {
     writeRowRate<Det>(options.rowRate, tracks, truth, frame, tracking, propagator, parametersOf, options.rowRateFrom, arena);
@@ -2357,8 +2392,11 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     throw std::runtime_error("--dram: the memory controllers' counters (amd_umc) cannot be opened");
   }
   if (device) {
-    if (options.funnel || options.digestStages || !options.fitInputs.empty() || !options.trace.empty() || !options.trackSelectionCandidates.empty()) {
-      throw std::runtime_error("--funnel, --digest-stages, --fit-inputs, --trace and --track-selection-candidates observe the host tracker: not with a GPU backend");
+    const auto given = [](const std::string& path) { return !path.empty(); };
+    for (const auto& [name, asked] : {std::pair{"--funnel", options.funnel}, std::pair{"--digest-stages", options.digestStages}, std::pair{"--fit-inputs", given(options.fitInputs)}, std::pair{"--trace", given(options.trace)}, std::pair{"--track-selection-candidates", given(options.trackSelectionCandidates)}, std::pair{"--follow-steps", given(options.followSteps)}, std::pair{"--follow-stops", options.followStops}, std::pair{"--join-study", given(options.joinStudy)}, std::pair{"--complete-anatomy", options.completeAnatomy}, std::pair{"--seeding-real", given(options.seedingReal)}, std::pair{"--cluster-judge-tof-rows", given(options.clusterJudgeTofRows)}, std::pair{"--legs-out", given(options.legsOut)}, std::pair{"--fakes-out", given(options.fakesOut)}, std::pair{"--row-rate", given(options.rowRate)}, std::pair{"--clones-out", given(options.clonesOut)}, std::pair{"--rows-out", given(options.rowsOut)}, std::pair{"--tof-rows", given(options.tofRows)}, std::pair{"--clone-joins", given(options.cloneJoins)}, std::pair{"--breakdown", given(options.breakdown)}, std::pair{"--breakdown-particles", given(options.breakdownParticles)}, std::pair{"--material-check", options.materialCheck}}) {
+      if (asked) {
+        throw std::runtime_error(std::format("{} observes the host tracker's run: not with a GPU backend", name));
+      }
     }
   } else if (options.hostReference) {
     throw std::runtime_error("--host-reference compares a GPU backend's tracks with the host's: it needs --backend cuda or hip");
@@ -3061,7 +3099,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
       writeLegs<Det>(options.legsOut, *result.store, *truth, frame, tracking, propagator, *particleChains, looperEdges);
     }
     if (truth && last) {
-      writeTruthStudies<Det>(options, *result.store, *truth, comparison, frame, tracking, propagator, studies.followed, [&](std::uint32_t iteration) -> const IterationParameters<Det>& { return tracker.iteration(iteration); }, [&](std::uint64_t id, std::uint32_t iteration) { return funnel ? funnel->stages(id, iteration) : std::nullopt; }, [&](std::uint32_t iteration, std::span<const std::uint32_t> rows) { return funnel ? funnel->recordChi2(iteration, rows) : std::nullopt; }, *studyArena);
+      writeTruthStudies<Det>(options, *result.store, *truth, comparison, frame, tracking, propagator, studies.taken, [&](std::uint32_t iteration) -> const IterationParameters<Det>& { return tracker.iteration(iteration); }, [&](std::uint64_t id, std::uint32_t iteration) { return funnel ? funnel->stages(id, iteration) : std::nullopt; }, [&](std::uint32_t iteration, std::span<const std::uint32_t> rows) { return funnel ? funnel->recordChi2(iteration, rows) : std::nullopt; }, *studyArena);
       if (studies.join) {
         for (const auto& line : studies.join->summary()) {
           std::cout << line << '\n';
