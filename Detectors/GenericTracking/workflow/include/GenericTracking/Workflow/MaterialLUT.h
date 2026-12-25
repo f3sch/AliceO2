@@ -27,8 +27,8 @@
 ///
 /// The ITS's track adaptor reads one part of the ITS's only, in front of the
 /// sensors a track can start on: a LUT of its own, `ITS/Param/MatLUTInner`,
-/// which the builder cuts from the ITS's and writes beside it. The two go to
-/// the CCDB together.
+/// the material bands of their layers, which the builder cuts from the ITS's
+/// and writes beside it. The two go to the CCDB together.
 ///
 /// A LUT is large, and constant over the run: a device declares it as
 /// an input (`materialLutInput`, `innerMaterialLutInput`) and unpacks it

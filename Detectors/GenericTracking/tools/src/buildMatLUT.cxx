@@ -469,9 +469,10 @@ std::vector<LUTLayer> itsBands()
 }
 
 /// Writes to \a output the ITS's adaptor's LUT (`innerMaterialLutPath`), cut
-/// from the ITS's own, \a lut: on each layer a track can start on, what lies
-/// between its band's inner face and its sensors' outermost radius, along
-/// their z.
+/// from the ITS's own, \a lut: each layer a track can start on, its whole
+/// material band (`lutBand`) along its sensors' z. The band goes on beyond the
+/// sensors, the last one's to where the next layer's begins, so that the
+/// sensors of a run aligned otherwise than the geometry here stay inside.
 void writeInnerLut(const o2::base::MatLayerCylSet& lut, const std::string& output)
 {
   using o2::gtrk::detectors::ITS;
@@ -479,7 +480,8 @@ void writeInnerLut(const o2::base::MatLayerCylSet& lut, const std::string& outpu
   for (std::uint32_t layer = 0; layer < o2::gtrk::workflow::kInnermostLayers; ++layer) {
     const auto id = static_cast<o2::gtrk::LayerID>(layer);
     const auto& e = o2::gtrk::PlacedEnvelopes<ITS>::get(id);
-    o2::gtrk::tools::appendShells(lut, o2::gtrk::detail::lutBand<ITS>(lut, id).low, e.rMax, std::max(std::abs(e.zMin), std::abs(e.zMax)), inner);
+    const auto band = o2::gtrk::detail::lutBand<ITS>(lut, id);
+    o2::gtrk::tools::appendShells(lut, band.low, band.high, std::max(std::abs(e.zMin), std::abs(e.zMax)), inner);
   }
   inner.finalizeStructures();
   inner.flatten();
