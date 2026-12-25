@@ -713,11 +713,8 @@ class ClusterJudge
       const auto count = static_cast<std::uint32_t>(taken.size());
       free(taken, used);
       const auto trackWith = [&](const TrackRow& row, std::uint32_t& place) {
-        auto rows = cluster_judge::judgedRowsOf<Det>(view, row.track);
+        const auto rows = cluster_judge::judgedRowsOf<Det>(view, row.track);
         place = static_cast<std::uint32_t>(std::find(rows.rows.index, rows.rows.index + rows.count, row.row) - rows.rows.index);
-        // The row is counted to the end of the track it was put next to or into.
-        rows.outward += place + rows.outward + 1U >= rows.count ? 1U : 0U;
-        rows.inward += place < rows.inward ? 1U : 0U;
         return rows;
       };
       BoundedVector<std::uint8_t> leaves(count, 0U, mMemoryPool.get());
@@ -741,6 +738,8 @@ class ClusterJudge
           return;
         }
         writeFit(view, track, fit, without.rows, static_cast<std::uint8_t>(without.count), trackTimeBox(in.frame->measurements(), without.rows.index, without.count));
+        view.addedOutward[track] = static_cast<std::uint8_t>(without.outward);
+        view.addedInward[track] = static_cast<std::uint8_t>(without.inward);
         leaves[i] = 1U;
       });
       observe(judged);

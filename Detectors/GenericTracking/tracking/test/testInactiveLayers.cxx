@@ -287,6 +287,25 @@ BOOST_AUTO_TEST_CASE(TheTrackHoldsItsOutwardRowsInPathOrderAndOwnsThem)
   }
 }
 
+/// A row put into a track counts to the outward end's added rows next to them
+/// or among them, to the inward end's among them, within the road to neither.
+BOOST_AUTO_TEST_CASE(ARowPutIntoATrackIsCountedToItsEnd)
+{
+  const auto hits = helixHits(0.42, 0.025, 1.8);
+  const Fixture fixture{hits};
+  const auto pool = std::make_shared<BoundedMemoryResource>();
+  // Its place, and the counts then: two inward and one outward before it.
+  for (const auto& [at, inward, outward] : {std::array{0U, 3U, 1U}, std::array{1U, 3U, 1U}, std::array{2U, 2U, 1U}, std::array{5U, 2U, 1U}, std::array{6U, 2U, 2U}, std::array{7U, 2U, 2U}}) {
+    auto tracks = fittedTrack(fixture, {0, 1, 2, 3, 4, 5, 6, 7}, pool);
+    const auto view = tracks.view();
+    view.addedInward[0] = 2U;
+    view.addedOutward[0] = 1U;
+    countAddedRow(view, 0U, at);
+    BOOST_TEST(view.addedInward[0] == inward);
+    BOOST_TEST(view.addedOutward[0] == outward);
+  }
+}
+
 /// The judge on the inactive layers' rows (ClusterJudge.h): the unlikely one is
 /// taken out of the track and free, the other stays and is used; and so after
 /// the last iteration, where a row outside the track's time box is refused
@@ -324,6 +343,8 @@ BOOST_AUTO_TEST_CASE(TheJudgeRefusesAnUnlikelyInactiveRow)
     const cluster_judge::Judging<Det> in{.parameters = &parameters, .frame = fixture.frame.get(), .geometry = &trackingGeometry(), .propagator = Propagator{}, .used = used.data(), .allFree = free.data(), .maxCandidateWidthPS = widths.data(), .cells = toybarrel8::toyCells<Det>().view(), .occupancy = occupancy.view()};
     if (inTime) {
       auto tracks = fittedTrack(fixture, {0, 1, 2, 3, 4, 5, 6, 7}, pool);
+      tracks.view().addedInward[0] = 4U;
+      tracks.view().addedOutward[0] = 1U;
       const auto takeOut = [&](std::uint32_t layer) {
         const std::array<TrackRow, 1> taken{{{.track = 0U, .row = fixture.row(layer)}}};
         std::uint32_t out = 0U;
@@ -336,6 +357,8 @@ BOOST_AUTO_TEST_CASE(TheJudgeRefusesAnUnlikelyInactiveRow)
       BOOST_TEST(used[fixture.row(3)] == kFree);
       BOOST_TEST(static_cast<std::uint32_t>(tracks.view().count[0]) == kLayers - 1U);
       BOOST_TEST(tracks.view().clusters[0].index[3] == fixture.row(4));
+      BOOST_TEST(tracks.view().addedInward[0] == 3U);
+      BOOST_TEST(tracks.view().addedOutward[0] == 1U);
       used[fixture.row(3)] = kExclusive;
     }
     const auto tracks = fittedTrack(fixture, {0, 1, 2}, pool);

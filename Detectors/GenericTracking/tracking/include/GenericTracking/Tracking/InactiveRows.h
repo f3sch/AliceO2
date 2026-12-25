@@ -579,6 +579,7 @@ struct Apply {
     // The double solve: the fit is written as the track.
     const auto fit = refitRows<ExactScalar>(*iteration, *timeFrame, *trackingGeometry, propagator, detail::LinkSteps{}, rows.index, count, tracks.kinks[track]);
     writeFit(tracks, track, fit, rows, count, trackTimeBox(timeFrame->measurements(), rows.index, count));
+    countAddedRow(tracks, track, choice.at);
     used[choice.row] = kExclusive;
   }
 };
