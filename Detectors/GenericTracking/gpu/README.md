@@ -90,6 +90,10 @@ This follows the way O2's GPU code is split:
   a host-only member (a flat run's `beginChunk`, a stage's constructor from the host's outputs) is
   declared in the class, with the host types it names declared ahead, and defined behind the fence.
 - **Guards:** the host-only headers stop with an `#error` when a kernel unit includes them.
+- **Include directories:** the kernel units see the directories they include from
+  (`GTRK_KERNEL_HEADERS` and `GTRK_KERNEL_SYSTEM_HEADERS` in `CMakeLists.txt`), not those of every
+  library the device library links: a compiler tries them one after the other for every include, for
+  the host and again for each architecture. A new include from another O2 module needs its directory added there.
 - **Shared types:** what both sides need stays visible to both, such as the row numbering
   (`StageRows`) and the column views (`ColumnsView`, `ColumnsConstView` in `Base/Columns.h`).
 - **Binary search:** `partitionPoint` comes from O2's `GPUCommonAlgorithmCore.h`, which holds O2's
@@ -103,12 +107,12 @@ This follows the way O2's GPU code is split:
   large ones while clang compresses none. HIP unpacks its code once per process when it is first
   used, which takes a fraction of a second.
 - **The large units:** a compile job of a decay fit (`secondary_fit_device::Fit`) takes many times
-  the memory of the other units', mostly in ptxas. `kernels.cmake` marks the fits with
-  `GTRK_KERNEL_LARGE`, and `gtrk_large_kernels` compiles them as an object library
-  `<library>-large`, with the library's own flags, in a Ninja job pool of its own, `gtrk_large`. It
-  is sized as O2's `analysis` pool (O2's `CMakeLists.txt`), but for at most 4 GB per job: one job per
-  4 GB of the build machine's memory beyond 4 GB (its memory, not a container's limit), or
-  `GTRK_LARGE_COMPILE_POOL`.
+  the memory of the other units', mostly in ptxas. `gtrk_kernel_objects` compiles a library's kernel
+  units as the object library `<library>-kernels`, with the library's own flags, and those
+  `kernels.cmake` marks with `GTRK_KERNEL_LARGE`, the fits, as `<library>-large` in a Ninja job pool
+  of its own, `gtrk_large`. It is sized as O2's `analysis` pool (O2's `CMakeLists.txt`), but for
+  at most 4 GB per job: one job per 4 GB of the build machine's memory beyond 4 GB (its memory, not a
+  container's limit), or `GTRK_LARGE_COMPILE_POOL`.
   - The pool bounds only the jobs in it; all other units share the build's normal `-j`.
 - **Unit size:** the decay fit's line search, `evaluate` and `minimise` are out of line on the device
   (`GPUdnii()`). Inlined at every caller, they made a fit unit too large for ptxas.
