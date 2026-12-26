@@ -24,6 +24,10 @@ The pieces:
   per detector layout, and `KLAYOUTS` into one per chain length, so a kernel that does not depend on
   the layout is compiled once per distinct length. `TEST` marks the kernels the device test library
   needs too; that library's own kernels are listed in `test/kernels.cmake`.
+- **Kernels shared by variants:** every template parameter of a body compiles its kernel again for each
+  of its values, whether or not the code depends on it. In a flat run (`FlatStage.cuh`) only the
+  kernel that tests the candidates takes the stage; the kernels that count, list and record them take
+  its walk (`TrackletWalk`, `TripletWalk`), so the stage variants with the same walk share them.
 - **The generator**, `GTrkKernels.cmake`: from each line it writes `kernels/krnl_<name>.cu` into the
   build tree from the template `cuda/KernelUnit.cu.in`. A unit holds the kernel `krnl_<name>`, which
   is also what profilers and the resource reports show, its `KernelEntry` (block size and launch),

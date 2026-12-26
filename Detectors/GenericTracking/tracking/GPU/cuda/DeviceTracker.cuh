@@ -912,7 +912,7 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
       auto scratch = mArena.scope(ArenaEnd::kScratch);
       DeviceSpan<Index> listed;
       Index listedCount = 0U;
-      StageStatus selected = algorithms::selectIndices(*mRuntime, mArena, mStream, hostSources.size(), tracker_detail::HasQuery<decltype(bound)>{bound}, listed, listedCount, ArenaEnd::kScratch);
+      StageStatus selected = algorithms::selectIndices(*mRuntime, mArena, mStream, hostSources.size(), tracker_detail::HasQuery<typename decltype(bound)::Walk>{bound}, listed, listedCount, ArenaEnd::kScratch);
       ++mReport.readbacks; // the list's length
       if (selected != StageStatus::kComplete) {
         return selected;
@@ -922,7 +922,7 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
       for (std::uint32_t layer = 0; layer < kLayerCount; ++layer) {
         queriesPerSource = std::max(queriesPerSource, hostParameters.outLinkOffsets[layer + 1U] - hostParameters.outLinkOffsets[layer]);
       }
-      if (queriesPerSource > (1U << tracker_detail::FlatTracklets<decltype(bound)>::kQueryBits)) {
+      if (queriesPerSource > (1U << tracker_detail::FlatTrackletChunk<typename decltype(bound)::Walk>::kQueryBits)) {
         throw std::logic_error("a layer has more out-links than a flat pair's key numbers");
       }
       mReport.trackletSources = listedCount;
@@ -950,7 +950,7 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
         return glue::sourceWindows(*mRuntime, mArena, mStream, windows, std::span<const DeviceColumns<TrackletT>>{into}, continuations[part], mRows, adapter.windows, mReport.readbacks);
       };
       const glue::SourceWindows none{.mayStart = windows.ends->mayStart.data(), .slot = windows.ends->slot.data()};
-      return runFlat(listedCount > 0U ? listed.data() : nullptr, listedCount, tracker_detail::FlatTracklets<decltype(bound)>{.stage = bound, .windows = none, .queriesPerSource = queriesPerSource}, tracklets, mReport.trackletRun, parts, beforePart);
+      return runFlat(listedCount > 0U ? listed.data() : nullptr, listedCount, tracker_detail::FlatTracklets<decltype(bound)>{.stage = bound, .windows = none, .chunk = {.queriesPerSource = queriesPerSource}}, tracklets, mReport.trackletRun, parts, beforePart);
     });
     return status == StageStatus::kComplete ? glue::sortTracklets(*mRuntime, mArena, mStream, tracklets) : status;
   }
@@ -1049,7 +1049,7 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
     // shape-testing stage where the iteration tests the shapes.
     status = withShapeTest(hostParameters.shapeTest, [&](auto shape) {
       const TripletStage<Det, decltype(shape)::value> tripletStage{parameters, sources, mFrame.data(), constView(tracklets), tracklets.offsets().data(), mTargetBounds.data(), permutation.data(), paths};
-      return runFlat(nullptr, firstTracklets, tracker_detail::FlatTriplets<Det, decltype(shape)::value>{.stage = tripletStage}, triplets, mReport.tripletRun);
+      return runFlat(nullptr, firstTracklets, tracker_detail::FlatTriplets<Det, decltype(shape)::value>{.stage = tripletStage, .chunk = {}}, triplets, mReport.tripletRun);
     });
     if (status != StageStatus::kComplete) {
       return status;
