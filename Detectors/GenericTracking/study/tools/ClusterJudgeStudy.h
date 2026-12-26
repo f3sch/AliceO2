@@ -48,7 +48,7 @@ class JudgingInputs
 {
  public:
   JudgingInputs(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
-    : mFrame(&frame), mGeometry(&geometry), mPropagator(propagator), mCells(geometry), mWidths(frameBounds(frame).widthPS), mAllFree(frame.size(), kFree), mOffsets(static_cast<std::uint32_t>(Detector<Det>::nLayers) + 1U), mLower(frame.size()), mUpper(frame.size()), mAreas(follow::layerAreas(geometry))
+    : mFrame(&frame), mGeometry(&geometry), mPropagator(propagator), mCells(geometry), mWidths(frameBounds(frame).widthPS), mOffsets(static_cast<std::uint32_t>(Detector<Det>::nLayers) + 1U), mLower(frame.size()), mUpper(frame.size()), mAreas(follow::layerAreas(geometry))
   {
     follow::fillLayerOccupancy(frame, geometry, std::span{mOffsets}, std::span{mLower}, std::span{mUpper}, [](std::uint32_t count, const auto& body) {
       for (std::uint32_t layer = 0; layer < count; ++layer) {
@@ -71,7 +71,6 @@ class JudgingInputs
       .geometry = mGeometry,
       .propagator = mPropagator,
       .used = used,
-      .allFree = mAllFree.data(),
       .maxCandidateWidthPS = mWidths.data(),
       .cells = mCells.view(),
       .occupancy = {.offsets = mOffsets.data(), .lower = mLower.data(), .upper = mUpper.data(), .area = mAreas.data()},
@@ -84,7 +83,6 @@ class JudgingInputs
   Propagator mPropagator;
   SensorCells<Det> mCells;
   decltype(frameBounds(std::declval<const TimeFrame<Det>&>()).widthPS) mWidths;
-  std::vector<std::uint8_t> mAllFree;
   std::vector<std::uint32_t> mOffsets;
   std::vector<std::uint32_t> mLower;
   std::vector<std::uint32_t> mUpper;
