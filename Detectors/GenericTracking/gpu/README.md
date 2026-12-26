@@ -20,7 +20,8 @@ The pieces:
 
 - **The kernel list**, `kernels.cmake`: one `gtrk_add_kernel` line per kernel, written by hand. A
   line names the kernel, its launcher (`forEach`, `forEach<lanes>` or `launchGrid`), the body (a
-  device functor type) and the header that defines the body. `LAYOUTS` expands a line into one kernel
+  device functor type) and the headers that define it, not one that only includes them: the unit
+  parses all of it. `LAYOUTS` expands a line into one kernel
   per detector layout, and `KLAYOUTS` into one per chain length, so a kernel that does not depend on
   the layout is compiled once per distinct length. `TEST` marks the kernels the device test library
   needs too; that library's own kernels are listed in `test/kernels.cmake`.
@@ -167,9 +168,6 @@ accepts kernels from outside `GPU/`:
 - **OpenCL and Metal:** these need GenericTracking's own device-wide scans, sorts and selects, since
   CUB and hipCUB exist only on CUDA and HIP. They also need O2's GPUCommon types in place of
   `std::span`, `std::array` and lambdas in device code.
-- **Narrower includes:** many lines in `kernels.cmake` include a whole bodies header where the body
-  itself is defined in a smaller algorithm header. Pointing each line at its body's own header saves
-  front-end time per unit.
 - **Generic helpers in O2:** the element functors (`Iota`, `Gather`, `MaxOf`, the index predicates,
   `CopyEach`) stay here as long as O2 has no launcher that takes a functor like `forEach`. If it gets
   one, they belong in O2's common GPU algorithms.
