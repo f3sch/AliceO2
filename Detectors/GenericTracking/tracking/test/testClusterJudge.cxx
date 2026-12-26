@@ -88,6 +88,7 @@ struct OneTrack {
   explicit OneTrack(const std::vector<Hit>& hits = sensorHelixHits(0.42, 0.025, 1.8)) : fixture(hits), occupancy(*fixture.frame, trackingGeometry()), widths(frameBounds(*fixture.frame).widthPS), free(fixture.frame->size(), kFree), parameters(iterationParameters<Det>(settings(), VertexConstraint{}, noMaterial<Det>()))
   {
     std::vector<std::uint32_t> rows;
+    rows.reserve(kLayers);
     for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
       rows.push_back(fixture.row(layer));
     }
@@ -127,6 +128,7 @@ struct OneTrack {
   {
     const auto view = tracks.view();
     std::vector<std::uint32_t> result;
+    result.reserve(view.count[0]);
     for (std::uint32_t i = 0; i < view.count[0]; ++i) {
       result.push_back(fixture.frame->measurement(view.clusters[0].index[i]).clusterIndex);
     }

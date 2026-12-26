@@ -1336,9 +1336,10 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
 
     // The drop after the follow (the host: Tracker::dropTracks): the
     // iteration's tracks whose refit failed, or which are below a length or a
-    // pT floor after the follow or below the judge's cut, dropped, the kept ones and their proposals compacted, and the mask
-    // rebuilt as the one before the selection plus the kept tracks' rows as
-    // the follow left them. Any refit may fail, so it runs in every iteration.
+    // pT floor after the follow or below the judge's cut, dropped, the kept
+    // ones and their proposals compacted, and the mask rebuilt as the one
+    // before the selection plus the kept tracks' rows as the follow left them.
+    // Any refit may fail, so it runs in every iteration.
     Index keptCount = trackCount;
     if (trackCount != 0U) {
       auto scratch = mArena.scope(ArenaEnd::kScratch);

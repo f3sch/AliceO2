@@ -149,9 +149,8 @@ class Tracker
     std::uint32_t tracksFollowedEarlier = 0U;
     std::uint32_t clustersFollowedEarlierOutward = 0U;
     std::uint32_t clustersFollowedEarlierInward = 0U;
-    /// Tracks below the iteration's length after the follow or, judged, below the
-    /// score's cut, dropped;
-    /// `tracks` counts them.
+    /// Tracks below the iteration's length after the follow or, judged, below
+    /// the score's cut, dropped; `tracks` counts them.
     std::uint32_t tracksDropped = 0U;
     /// The iteration's tracks joined to an earlier iteration's (TrackJoin.h),
     /// which takes their rows; `tracks` counts them.

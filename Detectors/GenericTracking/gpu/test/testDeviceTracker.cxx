@@ -257,12 +257,12 @@ struct TestJudge {
   std::shared_ptr<const InputModel> clusters = std::make_shared<const InputModel>(kLayer, kClusterCut);
   std::shared_ptr<const InputModel> tracks = std::make_shared<const InputModel>(kFollowedPt, kTrackCut);
 
-  [[nodiscard]] std::shared_ptr<const ClusterJudgeModels> host() const { return std::make_shared<const ClusterJudgeModels>(ClusterJudgeModels{.clusters = {clusters, kClusterCut}, .tracks = {tracks, kTrackCut}, .inactiveRows = {}}); }
+  [[nodiscard]] std::shared_ptr<const ClusterJudgeModels> host() const { return std::make_shared<const ClusterJudgeModels>(ClusterJudgeModels{.clusters = {.model = clusters, .cut = kClusterCut}, .tracks = {.model = tracks, .cut = kTrackCut}, .inactiveRows = {}}); }
   [[nodiscard]] std::shared_ptr<const DeviceClusterJudgeModels> device() const
   {
     return std::make_shared<const DeviceClusterJudgeModels>(DeviceClusterJudgeModels{
-      .clusters = {std::make_shared<study::HostScoredTrackSelection>(clusters, kNClusterJudgeInputs<Det>), kClusterCut},
-      .tracks = {std::make_shared<study::HostScoredTrackSelection>(tracks, kNJudgedTrackInputs<Det>), kTrackCut},
+      .clusters = {.model = std::make_shared<study::HostScoredTrackSelection>(clusters, kNClusterJudgeInputs<Det>), .cut = kClusterCut},
+      .tracks = {.model = std::make_shared<study::HostScoredTrackSelection>(tracks, kNJudgedTrackInputs<Det>), .cut = kTrackCut},
       .inactiveRows = {}});
   }
 };

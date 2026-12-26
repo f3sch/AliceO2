@@ -447,8 +447,8 @@ GPUhdi() void clusterValues(const ClusterEvidence& evidence, float* out)
 /// stack of a device's thread.
 template <DetectorLayout Det>
 struct ReadScratch {
-  typename PassStates<maxChainLayers<Det>>::Entry outward[maxChainLayers<Det>];
-  typename PassStates<maxChainLayers<Det>>::Entry inward[maxChainLayers<Det>];
+  PassStates<maxChainLayers<Det>>::Entry outward[maxChainLayers<Det>];
+  PassStates<maxChainLayers<Det>>::Entry inward[maxChainLayers<Det>];
   ClusterEvidence evidence[maxChainLayers<Det>];
 };
 
@@ -513,7 +513,7 @@ GPUhdi() void fillInputs(const Judging<Det>& in, const JudgedRows<Det>& track, c
   }
   followed_track::versionInputs<Det>(fit, track.rows, track.count, track.outward, track.inward, trackTimeBox(in.frame->measurements(), track.rows.index, track.count), *in.frame, *in.geometry, in.propagator, inputs);
   for (std::uint32_t i = 0; i < track.count; ++i) {
-    float* const own = inputs + (i * kWidth);
+    float* const own = inputs + (std::size_t{i} * kWidth);
     if (i != 0U) {
       for (std::uint32_t k = 0; k < kTrack; ++k) {
         own[k] = inputs[k];

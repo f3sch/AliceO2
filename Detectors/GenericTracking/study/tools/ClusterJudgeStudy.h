@@ -24,7 +24,9 @@
 #include "GenericTracking/Tracking/SensorCells.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
 #include "GenericTracking/Tracking/TrackSelectionModel.h"
+#include "GenericTracking/Study/StudyHelpers.h"
 #include "GenericTracking/Study/TrackComparison.h"
+#include "GenericTracking/Study/TrackingInput.h"
 
 #include <algorithm>
 #include <array>
@@ -54,8 +56,11 @@ class JudgingInputs
       }
     });
   }
+  ~JudgingInputs() = default;
   JudgingInputs(const JudgingInputs&) = delete;
   JudgingInputs& operator=(const JudgingInputs&) = delete;
+  JudgingInputs(JudgingInputs&&) = delete;
+  JudgingInputs& operator=(JudgingInputs&&) = delete;
 
   /// For the tracks of \a parameters' iteration, \a used the mask their follow read.
   [[nodiscard]] cluster_judge::Judging<Det> judging(const IterationParameters<Det>& parameters, const std::uint8_t* used) const
@@ -185,8 +190,8 @@ class JudgedRowRecorder
       .iteration = judged.iteration,
       .count = track.count,
     };
-    mRows.write(reinterpret_cast<const char*>(&record), sizeof(record));
-    mInputs.write(reinterpret_cast<const char*>(inputs.data() + (std::size_t{judged.place} * kInputs)), static_cast<std::streamsize>(kInputs * sizeof(float)));
+    writeRaw(mRows, &record, 1U);
+    writeRaw(mInputs, inputs.data() + (std::size_t{judged.place} * kInputs), kInputs);
   }
 
  private:
