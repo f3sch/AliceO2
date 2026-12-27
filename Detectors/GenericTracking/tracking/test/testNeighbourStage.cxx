@@ -142,7 +142,7 @@ Levels sweepLevels(const Triplets& triplets, const NeighbourOutput& neighbours, 
   Levels result;
   if (threads == 0) {
     result.sweeps = fixedPointLevels(
-      [](std::uint32_t elements, const LevelUpdate& update) {
+      [](std::uint32_t elements, const auto& update) {
         for (std::uint32_t element = 0; element < elements; ++element) {
           update(element);
         }
@@ -152,7 +152,7 @@ Levels sweepLevels(const Triplets& triplets, const NeighbourOutput& neighbours, 
     detail::TaskArena cpuArena{threads};
     CpuStage<NeighbourT> cpu{cpuArena};
     cpu.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-    result.sweeps = fixedPointLevels([&](std::uint32_t elements, const LevelUpdate& update) { cpu.forEachElement(elements, chunk, update); }, neighbours, copy);
+    result.sweeps = fixedPointLevels([&](std::uint32_t elements, const auto& update) { cpu.forEachElement(elements, chunk, update); }, neighbours, copy);
   }
   const auto view = copy.view();
   result.level.assign(view.level, view.level + copy.size());

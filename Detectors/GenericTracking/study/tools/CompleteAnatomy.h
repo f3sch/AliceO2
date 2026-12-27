@@ -6042,14 +6042,12 @@ class CompleteAnatomy
                                  kDecideOwn,
                                  kDecideStop,
                                  kDecisions };
-  static constexpr std::array<const char*, kDecisions> kDecisionNames{"taken", "own", "stop"};
   enum OwnThere : std::uint8_t { kOwnAvailable,
                                  kOwnHeld,
                                  kOwnRefused,
                                  kOwnNotSeen,
                                  kOwnNone,
                                  kOwnTheres };
-  static constexpr std::array<const char*, kOwnTheres> kOwnThereNames{"passing", "held by a track", "refused (gate, update)", "not in the window", "none on the layer and leg"};
   struct DecisionTally {
     std::uint32_t events = 0U;
     std::array<std::uint32_t, kOwnTheres> own{};
