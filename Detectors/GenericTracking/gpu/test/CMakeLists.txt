@@ -22,8 +22,8 @@ set(fixtures "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../../tr
 function(gtrk_device_test name source backend)
   string(TOLOWER ${backend} lower)
   o2_add_test(${name}-${lower} SOURCES ${source} COMPONENT_NAME generic-tracking NAME generic-tracking-${name}-${lower}
-              PUBLIC_LINK_LIBRARIES O2::GTrkGPU${backend} O2::GTrkDeviceTest${backend} O2::GTrkGPU O2::GPUTracking
-              LABELS generic-tracking gpu ${ARGN} TARGETVARNAME target)
+              PUBLIC_LINK_LIBRARIES O2::GTrkGPU${backend} O2::GTrkDeviceTest${backend} O2::GTrkGPU O2::GPUTracking ${ARGN}
+              LABELS generic-tracking gpu TARGETVARNAME target)
   if(target)
     target_include_directories(${target} PRIVATE ${fixtures})
     target_compile_definitions(${target} PRIVATE GTRK_TEST_${backend})
@@ -58,9 +58,9 @@ foreach(backend IN ITEMS CUDA HIP)
   gtrk_device_test(device-runtime testDeviceRuntime.cxx ${backend})
   gtrk_device_test(gpu-stage testGpuStage.cxx ${backend})
   gtrk_device_test(flat-stage testFlatStage.cxx ${backend})
-  gtrk_device_test(device-tracker testDeviceTracker.cxx ${backend})
-  gtrk_device_test(slice-glue testSliceGlue.cxx ${backend})
+  gtrk_device_test(device-tracker testDeviceTracker.cxx ${backend} O2::GTrkToyBarrel8Tracker)
+  gtrk_device_test(slice-glue testSliceGlue.cxx ${backend} O2::GTrkToyBarrel8Tracker)
   gtrk_device_test(device-storage testDeviceStorage.cxx ${backend})
-  gtrk_device_test(road-glue testRoadGlue.cxx ${backend})
+  gtrk_device_test(road-glue testRoadGlue.cxx ${backend} O2::GTrkToyBarrel8Tracker)
   gtrk_device_test(track-selection-glue testTrackSelectionGlue.cxx ${backend})
 endforeach()
