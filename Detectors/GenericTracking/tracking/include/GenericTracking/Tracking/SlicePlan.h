@@ -299,7 +299,6 @@ struct SlicePlan {
       .targetBlocks = slice.haloBlocks,
       .maxCandidateWidthPS = maxCandidateWidthPS,
       .gate = {.core = slice.core.data(), .earliestPS = gateEarliestPS, .latestPS = gateLatestPS},
-      .halo = slice.halo,
     };
   }
 };
