@@ -19,6 +19,16 @@ function(gtrk_study_options target)
   target_compile_options(${target} PRIVATE ${GTRK_TRACKER_OPTIONS})
 endfunction()
 
+# The layouts the study is built for: the truth studies, the sink and the bench
+# have one unit each.
+set(studyLayouts ITS ITS3 MFT TRKFT3 TRKFT3TOF)
+set(truthStudyUnits)
+foreach(LAYOUT IN LISTS studyLayouts)
+  set(source "${CMAKE_CURRENT_BINARY_DIR}/TruthStudies${LAYOUT}.cxx")
+  configure_file(src/TruthStudies.cxx.in "${source}" @ONLY)
+  list(APPEND truthStudyUnits "${source}")
+endforeach()
+
 # What the study's sources and public headers include, outside GenericTracking.
 set(studyLibraries O2::GTrkTools O2::GTrkWorkflowITSMFT O2::GTrkWorkflowITS3 O2::GTrkWorkflowTRK O2::GTrkTracking O2::Framework O2::CommonUtils O2::CommonConstants
                    O2::DetectorsBase O2::SimulationDataFormat O2::ReconstructionDataFormats)
@@ -35,6 +45,7 @@ o2_add_library(GTrkStudy
                        src/TrackingQA.cxx
                        src/RecordWriter.cxx
                        src/StudyChains.cxx
+                       ${truthStudyUnits}
                PUBLIC_LINK_LIBRARIES ${studyLibraries}
                PRIVATE_LINK_LIBRARIES O2::ITSMFTSimulation O2::DataFormatsTRKFT3 O2::DataFormatsITS O2::DataFormatsMFT O2::Steer O2::DetectorsRaw
                                       ROOT::Core ROOT::RIO ROOT::Tree
@@ -50,7 +61,7 @@ o2_target_root_dictionary(GTrkStudy
                           LINKDEF src/GTrkStudyLinkDef.h)
 
 # The sink, one unit per detector: each instantiates the detector's QA.
-foreach(detector ITS ITS3 MFT TRKFT3 TRKFT3TOF)
+foreach(detector IN LISTS studyLayouts)
   add_library(gtrk_sink_${detector} OBJECT src/MeasurementSinkSpec.cxx)
   set_property(TARGET gtrk_sink_${detector} PROPERTY POSITION_INDEPENDENT_CODE ON)
   target_compile_definitions(gtrk_sink_${detector} PRIVATE GTRK_SINK_DETECTOR=${detector})
@@ -86,7 +97,7 @@ o2_add_executable(track-bench
                   PUBLIC_LINK_LIBRARIES ${benchLibraries}
                   TARGETVARNAME benchTarget)
 gtrk_study_options(${benchTarget})
-foreach(detector ITS ITS3 MFT TRKFT3 TRKFT3TOF)
+foreach(detector IN LISTS studyLayouts)
   add_library(gtrk_bench_${detector} OBJECT tools/trackBenchRun.cxx)
   target_compile_definitions(gtrk_bench_${detector} PRIVATE GTRK_BENCH_DETECTOR=${detector})
   target_link_libraries(gtrk_bench_${detector} PRIVATE ${benchLibraries})

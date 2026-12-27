@@ -119,6 +119,8 @@ extern template class Tracker<detectors::GTRK_SINK_DETECTOR>;
 namespace o2::gtrk::study
 {
 
+extern template class TruthStudies<detectors::GTRK_SINK_DETECTOR>;
+
 namespace
 {
 
