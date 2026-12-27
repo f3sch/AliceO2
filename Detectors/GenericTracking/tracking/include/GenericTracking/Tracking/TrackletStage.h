@@ -810,15 +810,15 @@ class TrackletStage : public TrackletWalk<Det, VertexCapacity, BeamLine, DiscWin
       countWork(WorkCounter::kPairTests);
       return noTurnBetween(source, target);
     }
+    // Both forced inline: the candidate loop calls them per vertex, and the
+    // compiler's budget for a unit's growth otherwise decides whether they
+    // stay out of line.
     // The pair's own kink, per vertex: its momentum follows the source's line
     // from it. Its gap's part from the memo when the last candidate's gap was
     // the same.
-    const auto betweenOf = [&](const CompatibleVertex& cached, BetweenMemo& memo) { return betweenScattering(*mParameters->material, mParameters->pairCut, between, link, targetLayer, cached.g2, source, target, cached.spanX, cached.highland, memo); };
+    const auto betweenOf = [&](const CompatibleVertex& cached, BetweenMemo& memo) GPUAlwaysInline() { return betweenScattering(*mParameters->material, mParameters->pairCut, between, link, targetLayer, cached.g2, source, target, cached.spanX, cached.highland, memo); };
     // What the pair tests compute of the two positions alone, once.
     const auto chord = pairChord(source, target);
-    // Forced inline: the candidate loop calls it per vertex, and an emitter
-    // that does more than store (`Tracker::ContinuingTracklets`) otherwise
-    // leaves it out of line.
     const auto compatible = [&](const CompatibleVertex& cached, BetweenMemo& memo) GPUAlwaysInline() {
       const auto& vertex = mVertices[cached.vertexIndex];
       const Scalar scattering = cached.scattering;

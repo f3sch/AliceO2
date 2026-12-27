@@ -1316,7 +1316,10 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
         }
         mRuntime->copyOnDevice(before.data(), std::as_const(working).data(), rows, mStream);
       }
-      runFollow(mIteration, tracks, trackCount, false, proposals.data(), followRows, followCounts, selected.slots, rows, working);
+      status = runFollow(mIteration, tracks, trackCount, false, proposals.data(), followRows, followCounts, selected.slots, rows, working);
+      if (status != StageStatus::kComplete) {
+        return status;
+      }
       if (judged) {
         status = cluster_judge_glue::run<Det>(judgePlace(report.readbacks), judging(mIteration, before), hostParameters.shapeTest, *mClusterJudgeModels, tracks.view(), trackCount, proposals.data(), scores.data());
         if (status != StageStatus::kComplete) {
@@ -2002,7 +2005,9 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
       mTrackChunks.gather(all, mStream);
     }
     copyColumns(tracks, 0U, all, earlier, trackCount, mStream);
-    runFollow(successor, all, total, true, proposals.data(), followRows, followCounts, slots, rows, working);
+    if (const auto status = runFollow(successor, all, total, true, proposals.data(), followRows, followCounts, slots, rows, working); status != StageStatus::kComplete) {
+      return status;
+    }
     if constexpr (overlapLayers<Det> != 0U) {
       // The tracks it changed: the successor's overlap partners' candidates.
       DeviceSpan<Index> changed;
@@ -2073,9 +2078,15 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
   /// \a settled, the combined rows into \a followRows and \a followCounts, the
   /// bids in \a slots (one per row, \a rows of them), the marks in
   /// \a working.
-  void runFollow(std::uint32_t iteration, DeviceColumns<TrackRecord::template RecordT>& tracks, Index count, bool earlier, Proposal* settled, DeviceSpan<ClusterList<kMaxClusters>>& followRows, DeviceSpan<std::uint8_t>& followCounts, DeviceSpan<Index>& slots, Index rows, DeviceSpan<std::uint8_t>& working)
+  [[nodiscard]] StageStatus runFollow(std::uint32_t iteration, DeviceColumns<TrackRecord::template RecordT>& tracks, Index count, bool earlier, Proposal* settled, DeviceSpan<ClusterList<kMaxClusters>>& followRows, DeviceSpan<std::uint8_t>& followCounts, DeviceSpan<Index>& slots, Index rows, DeviceSpan<std::uint8_t>& working)
   {
     const IterationParameters<Det>& host = mHostParameters[iteration];
+    const bool inward = host.sharedInnermost == 0U;
+    auto scratch = mArena.scope(ArenaEnd::kScratch);
+    DeviceSpan<BoundTrackState> starts;
+    if (!starts.allocate(mArena, follow::ownStarts(host, inward, count), ArenaEnd::kScratch)) {
+      return StageStatus::kOutOfMemory;
+    }
     follow::runSequence(tracker_detail::FollowLaunch{.runtime = *mRuntime, .stream = mStream}, follow::Inputs<Det>{
                                                                                                  .parameters = mParameters.data() + iteration,
                                                                                                  .choices = &host,
@@ -2086,7 +2097,7 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
                                                                                                  .constTracks = std::as_const(tracks).view(),
                                                                                                  .trackOffset = 0U,
                                                                                                  .trackCount = count,
-                                                                                                 .inward = host.sharedInnermost == 0U,
+                                                                                                 .inward = inward,
                                                                                                  .earlier = earlier,
                                                                                                  .used = working.data(),
                                                                                                  .rowCount = rows,
@@ -2096,9 +2107,11 @@ class DeviceTrackerImpl final : public DeviceTracker<Det>
                                                                                                  .bids = slots.data(),
                                                                                                  .rows = followRows.data(),
                                                                                                  .counts = followCounts.data(),
+                                                                                                 .starts = starts.data(),
                                                                                                  .occupancy = occupancy(),
                                                                                                  .trim = mClusterJudgeModels == nullptr,
                                                                                                });
+    return StageStatus::kComplete;
   }
 
   /// Where the cluster judge runs, its readbacks counted into \a readbacks.
