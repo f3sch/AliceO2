@@ -1689,6 +1689,32 @@ BOOST_AUTO_TEST_CASE(AHelixPointingTakesThePointsCovarianceWithItsPlane)
   }
 }
 
+BOOST_AUTO_TEST_CASE(AHelixPointingsFlightHasTheMotionsSign)
+{
+  // Points on a curved, inclined helix, before its decay vertex and beyond:
+  // the flight is the path from the point to the vertex along the motion,
+  // negative where the vertex lies behind the point, and so is the cosine.
+  const double fieldScale = 0.06;
+  const double mass = 1.32;
+  const std::array<double, 6> state{3., 1., 2., 0.3, 1.1, -0.8};
+  const double curvature = fieldScale * state[5] / std::sin(state[4]);
+  for (const double path : {4., 0.02, -0.02, -4.}) {
+    BOOST_TEST_CONTEXT("path " << path)
+    {
+      // the helix's point a path before the vertex, by its circle
+      const double azimuth = state[3] - (curvature * path * std::sin(state[4]));
+      const MeasuredPoint point{.position = {state[0] - ((std::sin(state[3]) - std::sin(azimuth)) / curvature), state[1] + ((std::cos(state[3]) - std::cos(azimuth)) / curvature), state[2] - (path * std::cos(state[4]))}, .covariance = {}};
+      const auto pointed = helixPointing(state, std::array<double, 21>{}, -1., mass, point, fieldScale, UniformMaterial{});
+      BOOST_REQUIRE(pointed.found);
+      // the plane is built in float: its origin's rounding, below 1 um here
+      const double tolerance = 1e-4;
+      BOOST_TEST(std::abs(pointed.length - path) < tolerance);
+      BOOST_TEST(std::abs(pointed.ct - (path * mass * std::abs(state[5]))) < tolerance);
+      BOOST_TEST(std::abs(pointed.cosPointing - (path > 0. ? 1. : -1.)) < tolerance);
+    }
+  }
+}
+
 BOOST_AUTO_TEST_CASE(AHelixPointingThroughMaterialHasTheTruthsCovariance)
 {
   // A Xi of 0.5 GeV, of either charge, made at the origin and carried by
