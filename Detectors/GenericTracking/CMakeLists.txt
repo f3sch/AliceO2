@@ -24,8 +24,13 @@ set(GTRK_STUDY_OPTIONS "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>
 # by default: the trackers' units reach it, hot functions stay calls, and which
 # ones changes with any edit that changes a unit's size. The share here is
 # above all they grow by, so that only GCC's limits per function decide.
+# -ftracer copies the short stretches of code where a hot function's branches
+# meet, so that what follows is compiled for the way it was reached; together
+# with unrolled loops it makes the trackers faster and their code larger.
 set(GTRK_TRACKER_OPTIONS ${GTRK_STUDY_OPTIONS}
-                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANG_AND_ID:CXX,GNU>>:--param=inline-unit-growth=10000>")
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANG_AND_ID:CXX,GNU>>:--param=inline-unit-growth=10000>"
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANG_AND_ID:CXX,GNU>>:-ftracer>"
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANG_AND_ID:CXX,GNU>>:-funroll-loops>")
 
 # The targets created in `dir` and its subdirectories.
 function(gtrk_targets dir out)
