@@ -10,16 +10,17 @@
 // or submit itself to any jurisdiction.
 
 /// \file TrackerTRKFT3.cxx
-/// \brief The TRKFT3's tracking device (TrackerDevice.h): one unit per detector,
-///        each instantiating the tracker.
+/// \brief The TRKFT3's tracking device (TrackerDevice.h): one unit per detector.
 
 #include "GenericTracking/Detectors/TRKFT3.h"
+#include "GenericTracking/Tracking/Tracker.h"
 #include "GenericTracking/Workflow/TrackerDevice.h"
 #include "GenericTracking/WorkflowTRK/ConditionsTRK.h"
 
 namespace o2::gtrk
 {
 
+extern template class Tracker<detectors::TRKFT3>;
 template o2::framework::DataProcessorSpec workflow::getTrackerSpec<detectors::TRKFT3>(bool withVertices);
 
 } // namespace o2::gtrk

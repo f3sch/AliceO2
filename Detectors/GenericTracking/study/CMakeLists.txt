@@ -13,10 +13,10 @@
 # format of the dumps, the study workflow's sink and its QA, the MC vertex
 # reader, the checks of the material LUT, the clusters and the hits. Built
 # with the upgrades (the bench, the hits and the replay format name the TRK).
-# The library, the sink and the benches instantiate the header tracker
-# (GTRK_TRACKER_OPTIMIZATION).
-function(gtrk_study_o3 target)
-  target_compile_options(${target} PRIVATE ${GTRK_TRACKER_OPTIMIZATION})
+# The library, the sink and the benches compile the tracking's stages and fits
+# for their studies (GTRK_TRACKER_OPTIONS).
+function(gtrk_study_options target)
+  target_compile_options(${target} PRIVATE ${GTRK_TRACKER_OPTIONS})
 endfunction()
 
 # What the study's sources and public headers include, outside GenericTracking.
@@ -39,7 +39,7 @@ o2_add_library(GTrkStudy
                PRIVATE_LINK_LIBRARIES O2::ITSMFTSimulation O2::DataFormatsTRKFT3 O2::DataFormatsITS O2::DataFormatsMFT O2::Steer O2::DetectorsRaw
                                       ROOT::Core ROOT::RIO ROOT::Tree
                TARGETVARNAME targetName)
-gtrk_study_o3(${targetName})
+gtrk_study_options(${targetName})
 
 gtrk_install_headers(${targetName})
 
@@ -49,14 +49,14 @@ o2_target_root_dictionary(GTrkStudy
                                   include/GenericTracking/Study/MCVertexParam.h
                           LINKDEF src/GTrkStudyLinkDef.h)
 
-# The sink, one unit per detector: each instantiates the tracker and its QA.
+# The sink, one unit per detector: each instantiates the detector's QA.
 foreach(detector ITS ITS3 MFT TRKFT3 TRKFT3TOF)
   add_library(gtrk_sink_${detector} OBJECT src/MeasurementSinkSpec.cxx)
   set_property(TARGET gtrk_sink_${detector} PROPERTY POSITION_INDEPENDENT_CODE ON)
   target_compile_definitions(gtrk_sink_${detector} PRIVATE GTRK_SINK_DETECTOR=${detector})
   target_include_directories(gtrk_sink_${detector} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(gtrk_sink_${detector} PRIVATE ${studyLibraries} O2::Steer)
-  gtrk_study_o3(gtrk_sink_${detector})
+  gtrk_study_options(gtrk_sink_${detector})
   target_sources(${targetName} PRIVATE $<TARGET_OBJECTS:gtrk_sink_${detector}>)
 endforeach()
 
@@ -85,12 +85,12 @@ o2_add_executable(track-bench
                   COMPONENT_NAME gtrk
                   PUBLIC_LINK_LIBRARIES ${benchLibraries}
                   TARGETVARNAME benchTarget)
-gtrk_study_o3(${benchTarget})
+gtrk_study_options(${benchTarget})
 foreach(detector ITS ITS3 MFT TRKFT3 TRKFT3TOF)
   add_library(gtrk_bench_${detector} OBJECT tools/trackBenchRun.cxx)
   target_compile_definitions(gtrk_bench_${detector} PRIVATE GTRK_BENCH_DETECTOR=${detector})
   target_link_libraries(gtrk_bench_${detector} PRIVATE ${benchLibraries})
-  gtrk_study_o3(gtrk_bench_${detector})
+  gtrk_study_options(gtrk_bench_${detector})
   target_sources(${benchTarget} PRIVATE $<TARGET_OBJECTS:gtrk_bench_${detector}>)
 endforeach()
 
@@ -99,7 +99,7 @@ o2_add_executable(fit-bench
                   COMPONENT_NAME gtrk
                   PUBLIC_LINK_LIBRARIES O2::GTrkStudy Boost::program_options
                   TARGETVARNAME fitBenchTarget)
-gtrk_study_o3(${fitBenchTarget})
+gtrk_study_options(${fitBenchTarget})
 
 o2_add_executable(check-matlut
                   SOURCES tools/checkMatLUT.cxx
