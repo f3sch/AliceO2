@@ -210,7 +210,6 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   bool anatomyFindable = false;          ///< --anatomy-findable
   std::string anatomyBeamLine;           ///< --anatomy-beam-line
   std::string anatomyFollowLoss;         ///< --anatomy-follow-loss
-  bool anatomyRetry = false;             ///< --anatomy-retry
   std::string anatomyPairLoss;           ///< --anatomy-pair-loss
   std::uint32_t anatomyPairSample = 1U;  ///< --anatomy-pair-sample
   std::int32_t truthWalkIteration = -1;  ///< --truth-walk-iteration: the iteration of the truth walk (-1: the first holding the class's mask)
@@ -2561,9 +2560,6 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     if (!options.anatomyFollowLoss.empty()) {
       completeAnatomy->keepFollowLoss();
     }
-    if (options.anatomyRetry) {
-      completeAnatomy->keepRetry();
-    }
     if (!options.anatomyPairLoss.empty()) {
       if (options.hits.empty()) {
         throw std::runtime_error("--anatomy-pair-loss needs --hits");
@@ -3166,7 +3162,6 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
         return std::pair{stages->longest[static_cast<std::uint32_t>(study::FunnelStage::kRoads)], static_cast<std::int32_t>(stages->fitLoss)};
       });
       completeAnatomy->printRecordLosses();
-      completeAnatomy->printRetry();
       if (!options.anatomyBeamLine.empty()) {
         completeAnatomy->writeBeamLine(options.anatomyBeamLine);
       }
