@@ -149,7 +149,6 @@ struct Options { // NOLINT(clang-analyzer-optin.performance.Padding)
   std::string vertexPrior;                                       ///< --seeding-vertex-prior: an earlier pass's replay vertices the prior-* variants start from
   double findableMinPtGeV = 0.1;
   std::uint64_t findableAllLayers = 0U; ///< the score's "on every layer" mask; 0, every layer
-  std::string seedCoverage;             ///< --seed-coverage: layer masks, comma separated
   std::string seedingStrategy;          ///< --seeding-strategy: the truth-removal study's JSON lines, one per pass
   std::string seedingSteps;             ///< --seeding-steps: its pT steps [GeV], comma separated
   bool seedingNoRemoval = false;        ///< --seeding-no-removal: every pass on the whole frame
@@ -522,81 +521,6 @@ inline std::string jsonScore(const study::TrackScore& score, const study::Compar
   return std::format(R"({{"seconds":{:.6f},"tracks":{},"fakes":{},"tracksByLength":{},"fakesByLength":{},"allLayers":{},"minLayers":{},"o2":{},)"
                      R"("originAllLayers":{},"originMinLayers":{},"originFindable":{},"primaryRegion":{},"decays":{}}})",
                      seconds, score.tracks, score.fakes, jsonArray(score.tracksByLength), jsonArray(score.fakesByLength), jsonScore(score.allLayers), jsonScore(score.minLayers), jsonScore(score.o2), jsonScores(score.originAllLayers), jsonScores(score.originMinLayers), jsonScores(score.originFindable), jsonScores(score.primaryRegion), jsonDecays(score, settings));
-}
-
-/// The seed sets' coverage of the findable: by class, the fraction with a measurement on every layer of a set,
-/// and on all but one, for each set of \a masks and for any of them.
-inline void printSeedCoverage(const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, std::span<const std::uint64_t> masks)
-{
-  using study::ParticleOrigin;
-  constexpr std::size_t kClasses = 5U;
-  constexpr std::array<std::string_view, kClasses> kNames{"primaries", "barrel", "disc", "pT 0.1-0.2", "decays"};
-  // Layer counts up to this many, the last slot holding the longer ones.
-  constexpr std::uint32_t kLengthSlots = 12U;
-  struct Counts {
-    std::uint64_t findable = 0U;
-    std::vector<std::uint64_t> all;
-    std::vector<std::uint64_t> allButOne;
-    std::array<std::uint64_t, kLengthSlots + 1U> layers{};
-  };
-  std::array<Counts, kClasses> counts;
-  for (auto& count : counts) {
-    count.all.assign(masks.size() + 1U, 0U);
-    count.allButOne.assign(masks.size() + 1U, 0U);
-  }
-  study::forEachFindable(study::particleLayers(truth.rows, comparison), truth.particles, comparison, [&](std::uint64_t, const study::ParticleTruth& particle, const study::ParticleLayers& layers) {
-    std::array<bool, kClasses> in{};
-    if (particle.origin == ParticleOrigin::kPhysicalPrimary) {
-      const bool disc = (layers.layers & ~comparison.barrelLayers) != 0U;
-      in = {true, !disc, disc, particle.pt < 0.2F, false};
-    } else if (particle.origin == ParticleOrigin::kDecay) {
-      in[4] = true;
-    }
-    bool anyAll = false;
-    bool anyAllButOne = false;
-    std::vector<bool> all(masks.size());
-    std::vector<bool> allButOne(masks.size());
-    for (std::size_t set = 0; set < masks.size(); ++set) {
-      const std::int32_t missing = std::popcount(masks[set] & ~layers.layers);
-      all[set] = missing == 0;
-      allButOne[set] = missing <= 1;
-      anyAll = anyAll || all[set];
-      anyAllButOne = anyAllButOne || allButOne[set];
-    }
-    for (std::size_t c = 0; c < kClasses; ++c) {
-      if (!in[c]) {
-        continue;
-      }
-      ++counts[c].findable;
-      ++counts[c].layers[std::min(static_cast<std::uint32_t>(std::popcount(layers.layers)), kLengthSlots)];
-      for (std::size_t set = 0; set < masks.size(); ++set) {
-        counts[c].all[set] += all[set] ? 1U : 0U;
-        counts[c].allButOne[set] += allButOne[set] ? 1U : 0U;
-      }
-      counts[c].all.back() += anyAll ? 1U : 0U;
-      counts[c].allButOne.back() += anyAllButOne ? 1U : 0U;
-    }
-  });
-  std::cout << "seed coverage of the findable, % on every layer of a set (on all but one):\n";
-  for (std::size_t c = 0; c < kClasses; ++c) {
-    std::string line = std::format("  {:<11} {:8d}:", kNames[c], counts[c].findable);
-    for (std::size_t set = 0; set <= masks.size(); ++set) {
-      line += std::format(" {} {:.2f} ({:.2f})", set < masks.size() ? std::format("set {}", masks[set]) : std::string{"any"}, percent(counts[c].all[set], counts[c].findable), percent(counts[c].allButOne[set], counts[c].findable));
-    }
-    std::cout << line << '\n';
-  }
-  std::cout << "  the same by the layers they have a measurement on, % with at least n:\n";
-  for (std::size_t c = 0; c < kClasses; ++c) {
-    std::string line = std::format("  {:<11}", kNames[c]);
-    std::uint64_t atLeast = counts[c].findable;
-    for (std::uint32_t n = 0; n <= kLengthSlots; ++n) {
-      if (n >= 4U) {
-        line += std::format(" {}{}: {:.2f}", n, n == kLengthSlots ? "+" : "", percent(atLeast, counts[c].findable));
-      }
-      atLeast -= counts[c].layers[n];
-    }
-    std::cout << line << '\n';
-  }
 }
 
 /// The process's peak resident memory so far [bytes].
@@ -2311,20 +2235,6 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   const auto gridJson = std::format(R"("grid":{{"blocks":{},"blockWidthPS":{:.3f},"phi":[{}],"second":[{}],"buckets":{},"offsetBytes":{},"rebinSeconds":{:.6f}}},)", geometry.blockCount(), blockWidthPS(geometry), phiCells, secondCells, geometry.bucketCount(), input.offsets.size() * sizeof(std::uint32_t), rebinSeconds);
   auto comparison = study::comparisonSettings<Det>(4, options.findableMinPtGeV);
   comparison.allLayersMask = options.findableAllLayers;
-  if (!options.seedCoverage.empty()) {
-    if (!truth) {
-      throw std::runtime_error("--seed-coverage needs the MC truth");
-    }
-    std::vector<std::uint64_t> masks;
-    for (const auto token : splitList(options.seedCoverage, ',')) {
-      const auto mask = parseNumber<std::uint64_t>(token);
-      if (!mask) {
-        throw std::runtime_error("--seed-coverage " + options.seedCoverage + ": layer masks, comma separated");
-      }
-      masks.push_back(*mask);
-    }
-    printSeedCoverage(*truth, comparison, masks);
-  }
 
   std::vector<IterationSettings> settings;
   for (std::uint32_t iteration = 0; iteration < workflow::iterationCount(param); ++iteration) {

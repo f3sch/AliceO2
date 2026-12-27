@@ -87,8 +87,6 @@ static std::int32_t run(std::int32_t argc, char** argv)
     ("findable-min-pt", bpo::value(&options.findableMinPtGeV)->default_value(0.1), "the score's findable floor [GeV]")                                 //
     ("findable-all-layers", bpo::value(&options.findableAllLayers)->default_value(0U),
      "the layers the score's \"on every layer\" classes ask, a bit per layer; 0 for all") //
-    ("seed-coverage", bpo::value(&options.seedCoverage)->default_value(""),
-     "layer masks, comma separated: the findable with a measurement on every layer of each, and on all but one") //
     ("seeding-strategy", bpo::value(&options.seedingStrategy)->default_value(""),
      "instead of the runs: each iteration's graph alone, on the rows the earlier ones' seeded particles left, its coverage and cost; one JSON line per pass "
      "here") //
