@@ -1779,20 +1779,6 @@ class Follow;
 namespace follow
 {
 
-/// What the trim reads of the row next beyond a version's end, from that
-/// version's state there (`TrimAmbiguous`).
-struct TrimEvidence {
-  std::uint32_t tested = 0U; ///< 0 where the version holds every added row there
-  std::uint32_t window = 0U;
-  std::uint32_t found = 0U;
-  std::uint32_t passing = 0U;
-  std::uint32_t unlikely = 0U; ///< `unlikelyRow`
-  float chi2 = 0.F;
-  float determinant = 0.F;
-  float logSize = 0.F;
-  float density = 0.F;
-};
-
 /// A track the trim could leave: the refitted track with the first \a outward
 /// of the rows added outward and the first \a inward of those added inward,
 /// fitted anew, with a trained score's inputs.
@@ -1802,15 +1788,13 @@ struct TrimVersion {
   std::uint32_t inward = 0U;
   std::uint32_t count = 0U;
   std::uint32_t passes = 0U; ///< the road's chi2 cut
-  TrimEvidence beyondOuter{};
-  TrimEvidence beyondInner{};
   float pt = 0.F;
   ClusterList<maxChainLayers<Det>> rows{};
   std::array<float, kNFollowedTrackInputs<Det>> inputs{};
 };
 
 /// Every version of each track the trim is about to read, the whole track
-/// first, for a study's replay of the trim.
+/// first, for a study's networks.
 template <DetectorLayout Det, bool Shape>
 struct RecordTrimVersions {
   static constexpr std::uint32_t kMaxClusters = maxChainLayers<Det>;
@@ -1842,13 +1826,13 @@ struct RecordTrimVersions {
         for (std::uint32_t i = 0; i < kMaxClusters; ++i) {
           version.rows.index[i] = i < version.count ? all.index[first + i] : ClusterList<kMaxClusters>::kNoCluster;
         }
-        fit(version, all, first, count);
+        fit(version);
       }
     }
   }
 
  private:
-  void fit(TrimVersion<Det>& version, const ClusterList<kMaxClusters>& all, std::uint32_t first, std::uint32_t count) const
+  void fit(TrimVersion<Det>& version) const
   {
     const auto fit = fitMeasurements(trim.propagator, *trim.geometry, detail::LinkSteps{}, RowChain<Det>{.frame = trim.frame, .rows = version.rows.index}, static_cast<std::int32_t>(version.count), kinkBudget(*trim.parameters));
     version.passes = passesRoadChi2(*trim.parameters, fit) ? 1U : 0U;
@@ -1856,34 +1840,8 @@ struct RecordTrimVersions {
       return;
     }
     const auto box = trackTimeBox(trim.frame->measurements(), version.rows.index, version.count);
-    if (first + version.count < count) {
-      version.beyondOuter = evidence(fit.outwardState, box, PropagationDirection::kForward, all.index[first + version.count]);
-    }
-    if (first != 0U) {
-      version.beyondInner = evidence(fit.state, box, PropagationDirection::kBackward, all.index[first - 1U]);
-    }
     version.pt = o2::gpu::CAMath::Abs(sinOf(fit.state.theta()) / fit.state.qOverP());
     followed_track::versionInputs(fit, version.rows, version.count, version.outward, version.inward, box, *trim.frame, *trim.geometry, trim.propagator, version.inputs.data());
-  }
-
-  [[nodiscard]] TrimEvidence evidence(const BoundTrackState& from, const TimeEstPS& box, PropagationDirection direction, std::uint32_t row) const
-  {
-    const auto& measurements = trim.frame->measurements();
-    const LayerID layer = trim.geometry->surface(measurements.surface[row]).layer;
-    const auto seen = trim.search.rowEvidence(from, factorCovariance(from.cov), layer, box, direction, row);
-    TrimEvidence evidence{.tested = 1U, .window = seen.window ? 1U : 0U, .found = seen.found ? 1U : 0U, .passing = seen.passing, .chi2 = seen.chi2, .determinant = seen.determinant};
-    if (seen.window) {
-      evidence.density = layerDensity(trim.occupancy, layer, seen.box);
-    }
-    if (seen.found) {
-      evidence.unlikely = unlikelyRow(*trim.frame, *trim.geometry, row, layer, seen.chi2, seen.determinant, seen.phi, seen.theta, evidence.density) ? 1U : 0U;
-      if (trim.frame->shapes() != nullptr) {
-        Scalar dir[3]{};
-        unitDirectionOf(seen.phi, seen.theta, dir);
-        evidence.logSize = logSizeRatioAlong<Det>(*trim.frame->shapes(), *trim.geometry, measurements, row, layer, dir);
-      }
-    }
-    return evidence;
   }
 };
 

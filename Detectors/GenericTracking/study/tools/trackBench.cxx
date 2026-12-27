@@ -240,8 +240,8 @@ static std::int32_t run(std::int32_t argc, char** argv)
      "every track each iteration's follow left, before the cut after it: its inputs of a trained score into <this>-inputs.f32, its truth into "
      "<this>-tracks.csv, the particles into <this>-particles.csv (study/tools/FollowedTrackStudy.h)") //
     ("trim-versions", bpo::bool_switch(&options.trimVersions),
-     "with --followed-tracks: also every version of each track the follow's trim could leave (<this>-versions.*), each version's clusters against the rest of it "
-     "(<this>-clusters.bin), and the truth's repair of each track (<this>-repairs.*)") //
+     "with --followed-tracks: also every version of each track the follow's trim could leave (<this>-versions.*), and each version's clusters against the rest of it "
+     "(<this>-clusters.bin)") //
     ("judge-models", bpo::value(&options.judgeModels)->multitoken(),
      "with --followed-tracks: ONNX models that give the chance of each cluster of a track; every track the follow left is shortened by each, its least likely cluster "
      "dropped and the rest fitted and judged again, all steps into <this>-<the model's name>-steps*") //
