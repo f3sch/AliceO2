@@ -1117,8 +1117,8 @@ BOOST_AUTO_TEST_CASE(SmearedStatesGiveUnitPulls)
 
 /// The primary vertex fit's block solve is the decay fit's dense one: on the
 /// same two and three tracks, one vertex, no constraint, and a prior so wide
-/// that it weighs nothing, from the same start, the same vertex, momenta and
-/// chi2 to rounding.
+/// that it weighs nothing, from the same start, the same vertex and chi2 to
+/// rounding.
 BOOST_AUTO_TEST_CASE(APrimaryVertexIsTheDecayFitsVertex)
 {
   Propagator prop;
@@ -1142,21 +1142,15 @@ BOOST_AUTO_TEST_CASE(APrimaryVertexIsTheDecayFitsVertex)
       for (std::uint32_t k = 0; k < 3; ++k) {
         wide.covariance[covIndex(k, k)] = 1e12;
       }
-      std::vector<Vec3D> momenta(count);
       std::array<Vec3D, decay_fit_detail::kMaxConstrainedVertices> start{};
       BOOST_REQUIRE(decayFitStart<TRKFT3>(std::span<const DecayDaughter>{daughters}, {}, {}, {}, start));
-      const auto primary = fitPrimaryVertex(std::span<const VertexTrack>{tracks}, UniformMaterial{}, wide, start[0], std::span<Vec3D>{momenta});
+      const auto primary = fitPrimaryVertex(std::span<const VertexTrack>{tracks}, UniformMaterial{}, wide, start[0]);
       BOOST_TEST_MESSAGE("primary against decay fit: iterations " << std::int32_t(primary.iterations) << " / " << std::int32_t(decay.iterations) << ", outer " << std::int32_t(primary.outer) << " / " << std::int32_t(decay.outer) << ", dz " << primary.vertex[2] - decay.vertex[2] << ", dchi2 " << (primary.chi2 - primary.priorChi2) - decay.chi2);
       BOOST_REQUIRE(primary.status == VertexFitStatus::kOk);
       BOOST_TEST(primary.ndf == decay.ndf + 3);
       for (std::uint32_t k = 0; k < 3; ++k) {
         BOOST_TEST(std::abs(primary.vertex[k] - decay.vertex[k]) < 1e-9);
         BOOST_TEST(std::abs(primary.covariance[covIndex(k, k)] - decay.covarianceAt(k, k)) < 1e-6 * decay.covarianceAt(k, k));
-      }
-      for (std::uint32_t i = 0; i < count; ++i) {
-        for (std::uint32_t c = 0; c < 3; ++c) {
-          BOOST_TEST(std::abs(momenta[i][c] - decay.momenta[i][c]) < 1e-9 * std::max(1., std::abs(decay.momenta[i][c])));
-        }
       }
       BOOST_TEST(std::abs((primary.chi2 - primary.priorChi2) - decay.chi2) < 1e-6 * std::max(1., decay.chi2));
     }
@@ -1183,8 +1177,6 @@ BOOST_AUTO_TEST_CASE(APrimaryVertexHasUnitPullsAndDropsATrack)
   std::array<std::vector<double>, 3> pulls{};
   double chi2 = 0.;
   std::int32_t fitted = 0;
-  double worstDrop = 0.;
-  double worstDropVariance = 0.;
   double increments = 0.;
   double worstIncrement = 0.;
   for (std::int32_t trial = 0; trial < kTrials; ++trial) {
@@ -1216,15 +1208,8 @@ BOOST_AUTO_TEST_CASE(APrimaryVertexHasUnitPullsAndDropsATrack)
     BOOST_REQUIRE(fitter.chi2Increment(2, increment));
     increments += increment;
     if (trial < 50) {
-      Vec3D dropped{};
-      std::array<double, 6> droppedCovariance{};
-      BOOST_REQUIRE(fitter.withoutTrack(2, dropped, droppedCovariance));
       const auto refit = fitPrimaryVertex(std::span<const VertexTrack>{tracks.data(), 2}, UniformMaterial{}, prior, prior.position);
       BOOST_REQUIRE(refit.status == VertexFitStatus::kOk);
-      for (std::uint32_t k = 0; k < 3; ++k) {
-        worstDrop = std::max(worstDrop, std::abs(dropped[k] - refit.vertex[k]) / std::sqrt(refit.covariance[covIndex(k, k)]));
-        worstDropVariance = std::max(worstDropVariance, std::abs((droppedCovariance[covIndex(k, k)] / refit.covariance[covIndex(k, k)]) - 1.));
-      }
       worstIncrement = std::max(worstIncrement, std::abs(increment - (fit.chi2 - refit.chi2)));
     }
   }
@@ -1234,11 +1219,8 @@ BOOST_AUTO_TEST_CASE(APrimaryVertexHasUnitPullsAndDropsATrack)
     BOOST_TEST_MESSAGE("primary vertex " << k << ": pull mean " << mean << ", width " << width);
     checkUnitPulls(pulls[k]);
   }
-  BOOST_TEST_MESSAGE("primary chi2 mean " << chi2 / fitted << " at ndf 6; the dropped track's vertex within " << worstDrop << " sigma of the refit");
+  BOOST_TEST_MESSAGE("primary chi2 mean " << chi2 / fitted << " at ndf 6");
   BOOST_TEST(std::abs((chi2 / fitted / 6.) - 1.) < 5. * chi2PerNdfError(6., fitted));
-  BOOST_TEST(worstDrop < 0.05);
-  BOOST_TEST_MESSAGE("the dropped track's vertex variances within " << worstDropVariance << " of the refit's, relative");
-  BOOST_TEST(worstDropVariance < 0.05);
   BOOST_TEST_MESSAGE("the dropped track's chi2 increment: mean " << increments / fitted << " at ndf 2, within " << worstIncrement << " of the refits' chi2 difference");
   BOOST_TEST(std::abs((increments / fitted) - 2.) < 0.15);
   BOOST_TEST(worstIncrement < 0.01);

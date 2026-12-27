@@ -1251,7 +1251,7 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
       pairChannels.push_back(c);
     } else if (channels[c].cascade()) {
       takers[h.composites[0]][h.charges[0] > 0 ? 0 : 1].push_back(c);
-    } else if (channels[c].threeBody()) {
+    } else {
       auto kind = std::ranges::find_if(seedKinds, [&](const SeedKind& k) { return k.positive == h.species[0] && k.negative == h.species[1]; });
       if (kind == seedKinds.end()) {
         seedKinds.push_back({.positive = h.species[0], .negative = h.species[1], .masses = {massOf(h.species[0]), massOf(h.species[1])}, .channels = {}, .byCharge = {}});
@@ -1262,8 +1262,6 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
       }
       kind->byCharge[h.charges[2] > 0 ? 0 : 1] |= 1U << static_cast<std::uint32_t>(kind->channels.size());
       kind->channels.push_back(c);
-    } else {
-      throw std::invalid_argument("secondary vertexing: a channel of no topology (a pair, a cascade, a three-body decay)");
     }
   }
   const auto entryOf = [&](std::uint32_t track, Species species) { return table.entryOf(track, static_cast<std::uint8_t>(table.speciesIndex(species))); };
