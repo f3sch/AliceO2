@@ -255,11 +255,11 @@ template <DecayShape Shape>
   const auto vertices = fit.vertices.size();
   const auto n = fit.momenta.size();
   const std::uint32_t core = (3 * vertices) + (3 * n);
-  const auto vertex = decay_fit_detail::vertexOfInputs<kInputs, double, double>(fit.vertex, 0);
+  const auto vertex = decay_fit_detail::vertexOfInputs<kInputs, double>(fit.vertex, 0);
   decay_fit_detail::MomentumSum<DS> sum;
   for (std::uint32_t i = 0; i < n; ++i) {
     const auto& q = fit.momenta[i];
-    sum.add(decay_fit_detail::momentumOfInputs<kInputs, double, double>(q[0], q[1], q[2], (3 * vertices) + (3 * i), fit.charges[i]).vector);
+    sum.add(decay_fit_detail::momentumOfInputs<kInputs, double>(q[0], q[1], q[2], (3 * vertices) + (3 * i), fit.charges[i]).vector);
     out.charge += fit.charges[i];
   }
   const auto direction = decay_fit_detail::directionOfMomentum(sum.vector);

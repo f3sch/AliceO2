@@ -101,7 +101,7 @@ template <typename Material>
 {
   using D = dual::Dual<6, double, double>;
   HelixPointing out;
-  decay_fit_detail::FreeState<6, double, double> from{};
+  decay_fit_detail::FreeState<6, double> from{};
   for (std::uint32_t c = 0; c < 6; ++c) {
     from[c] = dual::variable<6, double, double>(state[c], c);
   }
@@ -135,7 +135,7 @@ template <typename Material>
   const double sinTheta = sinOf(state[4]);
   const double curvature = fieldScale * from[5].v / sinTheta;
   const auto plane = beamLinePlane(static_cast<Scalar>(point.position[0]), static_cast<Scalar>(point.position[1]), static_cast<Scalar>(perigeeAzimuth(state[0] - point.position[0], state[1] - point.position[1], state[3], curvature)));
-  decay_fit_detail::FreeState<6, double, double> to{};
+  decay_fit_detail::FreeState<6, double> to{};
   std::array<D, 2> local{};
   if (!decay_fit_detail::crossToPlane(from, plane, fieldScale, to, local)) {
     return out;
