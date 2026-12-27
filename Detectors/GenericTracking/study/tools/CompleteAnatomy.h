@@ -7977,7 +7977,7 @@ class CompleteAnatomy
             covarianceFromFactors(factors, predicted[0].cov);
           }
           if (clusters.status == PropagationStatus::kOk) {
-            ok[1] = followStepTo(propagator, parameters, geometry, material, clusters.state, factorCovariance(clusters.state.cov), plane, PropagationDirection::kBackward, predicted[1], factors);
+            ok[1] = follow::transportCandidate(propagator, geometry, material, plane, PropagationDirection::kBackward, clusters.state, factorCovariance(clusters.state.cov), predicted[1], factors);
             if (ok[1]) {
               covarianceFromFactors(factors, predicted[1].cov);
               predicted[2] = predicted[1];
@@ -8358,7 +8358,7 @@ class CompleteAnatomy
     bool references = false;
     if (clusters.status == PropagationStatus::kOk) {
       CovarianceFactors noBeamFactors;
-      references = followStepTo(propagator, parameters, geometry, material, clusters.state, factorCovariance(clusters.state.cov), plane, PropagationDirection::kBackward, noBeam, noBeamFactors);
+      references = follow::transportCandidate(propagator, geometry, material, plane, PropagationDirection::kBackward, clusters.state, factorCovariance(clusters.state.cov), noBeam, noBeamFactors);
       if (references) {
         covarianceFromFactors(noBeamFactors, noBeam.cov);
         joint = noBeam;
