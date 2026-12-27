@@ -4369,7 +4369,7 @@ class MeasurementSinkTask : public Task
     SolenoidJacobian jacobian;
     BoundTrackState predicted;
     const auto status = jacobianAnalytic(propagator, state, surface, plane, PropagationDirection::kBackward, jacobian, &predicted);
-    if (status != PropagationStatus::kOk && status != PropagationStatus::kOutOfBounds) {
+    if (status != PropagationStatus::kOk) {
       return;
     }
     const auto variance = [&](const Scalar* h) {
@@ -4411,7 +4411,7 @@ class MeasurementSinkTask : public Task
     SolenoidJacobian mcJacobian;
     BoundTrackState mcPredicted;
     const auto mcStatus = jacobianAnalytic(propagator, mc, surface, plane, PropagationDirection::kBackward, mcJacobian, &mcPredicted);
-    if (mcStatus == PropagationStatus::kOk || mcStatus == PropagationStatus::kOutOfBounds) {
+    if (mcStatus == PropagationStatus::kOk) {
       entry.dcaTrue = {mcPredicted.loc0(), static_cast<float>(static_cast<double>(mcPredicted.loc1()) - header.GetZ())};
     }
   }

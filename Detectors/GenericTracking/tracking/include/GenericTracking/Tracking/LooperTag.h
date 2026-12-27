@@ -446,7 +446,7 @@ GPUhdi() PropagationStatus carryStep(const Prop& prop, const TrackingSurface& fr
   SolenoidJacobian jacobian;
   // A float solve: the carry's chi2 only picks a looper's edges.
   const auto propagated = jacobianAnalytic<Scalar, Scalar>(prop, state, from, to, direction, jacobian, &state);
-  if (propagated != PropagationStatus::kOk && propagated != PropagationStatus::kOutOfBounds) {
+  if (propagated != PropagationStatus::kOk) {
     return propagated;
   }
   const Scalar momentum = prop.momentum(lossQOverP);

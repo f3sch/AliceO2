@@ -101,7 +101,7 @@ DecayDaughter daughterOf(const Truth& truth, const Propagator& prop, const Vec3D
   SolenoidJacobian jacobian;
   BoundTrackState out = state;
   const auto status = jacobianAnalytic(prop, state, start, target, PropagationDirection::kForward, jacobian, &out);
-  BOOST_REQUIRE(status == PropagationStatus::kOk || status == PropagationStatus::kOutOfBounds);
+  BOOST_REQUIRE(status == PropagationStatus::kOk);
   for (auto& entry : out.cov) {
     entry = 0.F;
   }
@@ -448,7 +448,7 @@ BOOST_AUTO_TEST_CASE(ACascadeFitsAsOneTree)
     SolenoidJacobian jacobian;
     BoundTrackState out = xiState;
     const auto status = jacobianAnalytic(xiProp, xiState, at, plane, PropagationDirection::kBackward, jacobian, &out);
-    BOOST_REQUIRE(status == PropagationStatus::kOk || status == PropagationStatus::kOutOfBounds);
+    BOOST_REQUIRE(status == PropagationStatus::kOk);
     return out;
   };
   Scalar madeAt[3]{};
@@ -569,7 +569,7 @@ BOOST_AUTO_TEST_CASE(ACascadeFitsAsOneTree)
         SolenoidJacobian jacobian;
         BoundTrackState out = state;
         const auto status = jacobianAnalytic(xiProp, state, from, planes[r], PropagationDirection::kBackward, jacobian, &out);
-        BOOST_REQUIRE(status == PropagationStatus::kOk || status == PropagationStatus::kOutOfBounds);
+        BOOST_REQUIRE(status == PropagationStatus::kOk);
         positions.push_back({static_cast<double>(out.loc0()) + (gauss(random) * 5e-4), static_cast<double>(out.loc1()) + (gauss(random) * 5e-4)});
         state = out;
         from = planes[r];
@@ -627,7 +627,7 @@ BOOST_AUTO_TEST_CASE(AChargedCompositeLinksOnItsHelix)
   SolenoidJacobian jacobian;
   BoundTrackState there = xiState;
   const auto status = jacobianAnalytic(xiProp, xiState, start, on, PropagationDirection::kForward, jacobian, &there);
-  BOOST_REQUIRE(status == PropagationStatus::kOk || status == PropagationStatus::kOutOfBounds);
+  BOOST_REQUIRE(status == PropagationStatus::kOk);
   Scalar xiDecay[3]{};
   surfaceToGlobal(on, there.loc0(), there.loc1(), xiDecay);
   const Vec3D second{xiDecay[0], xiDecay[1], xiDecay[2]};
@@ -1489,7 +1489,7 @@ BOOST_AUTO_TEST_CASE(TheFitsCrossingIsThePropagatorsOne)
       SolenoidJacobian jacobian;
       BoundTrackState reference = state;
       const auto status = jacobianAnalytic(prop, state, start, *plane, PropagationDirection::kForward, jacobian, &reference);
-      BOOST_REQUIRE(status == PropagationStatus::kOk || status == PropagationStatus::kOutOfBounds);
+      BOOST_REQUIRE(status == PropagationStatus::kOk);
       std::array<Exact, 3> fit{};
       BOOST_REQUIRE(crossing(free, *plane, fit));
       // the propagator's state is float: its rounding, relative to the
