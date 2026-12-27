@@ -11,9 +11,14 @@
 # The units with the host's tracking code -- the trackers' instantiations, the
 # tracking devices', the study library's, the sink's and the benches' --
 # compile at -O3 in RelWithDebInfo, where the tracker runs faster than at O2's
-# -O2, and without debug information, which costs them compile time.
+# -O2, and without debug information, which costs them compile time. Nothing
+# here reads the math functions' errno or traps floating-point exceptions:
+# without the two a square root is one instruction, and a comparison may be
+# computed ahead of its branch or in place of it. Neither changes a result.
 set(GTRK_TRACKER_OPTIONS "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-O3>"
-                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-g0>")
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-g0>"
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-fno-math-errno>"
+                         "$<$<AND:$<CONFIG:RelWithDebInfo>,$<COMPILE_LANGUAGE:CXX>>:-fno-trapping-math>")
 
 # The targets created in `dir` and its subdirectories.
 function(gtrk_targets dir out)
