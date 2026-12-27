@@ -10,9 +10,17 @@
 # or submit itself to any jurisdiction.
 
 # ALICE 3's TRK and FT3 workflow: their sensors, clusters and conditions, the
-# converter, the measurement producer, the tracking device and the vertexers; TRKFT3 alone and TRKFT3TOF, with the
-# IOTOF's layers.
-set(trackerUnits src/TrackerTRKFT3.cxx src/TrackerTRKFT3TOF.cxx src/PrimaryVertexerTRKFT3.cxx src/PrimaryVertexerTRKFT3TOF.cxx src/SecondaryVertexerTRKFT3.cxx src/SecondaryVertexerTRKFT3TOF.cxx)
+# converter, the measurement producer, the tracking device and the vertexers;
+# TRKFT3 alone and TRKFT3TOF, with the IOTOF's layers: a unit per device and
+# layout, generated from src/<device>.cxx.in.
+set(trackerUnits)
+foreach(device Tracker PrimaryVertexer SecondaryVertexer)
+  foreach(LAYOUT TRKFT3 TRKFT3TOF)
+    set(source "${CMAKE_CURRENT_BINARY_DIR}/${device}${LAYOUT}.cxx")
+    configure_file(src/${device}.cxx.in "${source}" @ONLY)
+    list(APPEND trackerUnits "${source}")
+  endforeach()
+endforeach()
 o2_add_library(GTrkWorkflowTRK
                SOURCES src/TRK.cxx src/TRKTOF.cxx ${trackerUnits}
                PUBLIC_LINK_LIBRARIES O2::GTrkWorkflow O2::DataFormatsTRKFT3 O2::TRKReconstruction O2::TRKBase O2::DataFormatsIOTOF O2::IOTOFBase O2::IOTOFReconstruction
