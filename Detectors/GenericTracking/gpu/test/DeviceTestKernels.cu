@@ -312,7 +312,7 @@ StageStatus runScan32(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena&
 
 StageStatus runScan64(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, std::span<const std::uint64_t> input, std::vector<std::uint64_t>& result) { return runScan(runtime, stream, arena, input, result); }
 
-StageStatus runSweepChain(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, std::uint32_t length, std::uint32_t threshold, std::uint32_t maxChangingSweeps, std::vector<std::uint32_t>& values, std::array<std::uint32_t, 2>& flags, std::uint32_t& changingSweeps)
+StageStatus runSweepChain(DeviceRuntime& runtime, DeviceStream& stream, DeviceArena& arena, std::uint32_t length, std::uint32_t maxChangingSweeps, std::vector<std::uint32_t>& values, std::uint32_t& changingSweeps)
 {
   if (length == 0U) {
     throw std::invalid_argument("a chain has at least one value");
@@ -325,8 +325,7 @@ StageStatus runSweepChain(DeviceRuntime& runtime, DeviceStream& stream, DeviceAr
   runtime.fill(deviceValues.data(), 0U, std::size_t{length} * sizeof(std::uint32_t), stream);
   const std::uint32_t one = 1U;
   upload(&one, deviceValues, 1U, stream);
-  const auto swept = algorithms::sweepToFixedPoint<2U>(runtime, arena, stream, maxChangingSweeps, [&](std::uint32_t* deviceFlags) { algorithms::forEach(runtime, stream, length - 1U, test_detail::ChainStep{.values = deviceValues.data(), .threshold = threshold, .flags = deviceFlags}); });
-  flags = swept.flags;
+  const auto swept = algorithms::sweepToFixedPoint(runtime, arena, stream, maxChangingSweeps, [&](std::uint32_t* changed) { algorithms::forEach(runtime, stream, length - 1U, test_detail::ChainStep{.values = deviceValues.data(), .changed = changed}); });
   changingSweeps = swept.changingSweeps;
   values.resize(length);
   download(deviceValues, values.data(), length, stream);

@@ -242,9 +242,8 @@ struct DeviceTestEntry {
   StageStatus (*scan32)(DeviceRuntime&, DeviceStream&, DeviceArena&, std::span<const std::uint32_t> input, std::vector<std::uint32_t>& result) = nullptr;
   StageStatus (*scan64)(DeviceRuntime&, DeviceStream&, DeviceArena&, std::span<const std::uint64_t> input, std::vector<std::uint64_t>& result) = nullptr;
   /// A chain of \a length values, the first 1: each pass raises value i to
-  /// value i-1 plus one, raising the change flag; a value above \a threshold
-  /// raises the second, sticky flag.
-  StageStatus (*sweepChain)(DeviceRuntime&, DeviceStream&, DeviceArena&, std::uint32_t length, std::uint32_t threshold, std::uint32_t maxChangingSweeps, std::vector<std::uint32_t>& values, std::array<std::uint32_t, 2>& flags, std::uint32_t& changingSweeps) = nullptr;
+  /// value i-1 plus one, raising the change flag.
+  StageStatus (*sweepChain)(DeviceRuntime&, DeviceStream&, DeviceArena&, std::uint32_t length, std::uint32_t maxChangingSweeps, std::vector<std::uint32_t>& values, std::uint32_t& changingSweeps) = nullptr;
   /// \a rows tracklets of \a source from \a sourceOffset copied into a device
   /// destination of \a destinationRows rows, all bits set, at
   /// \a destinationOffset; the destination read back.

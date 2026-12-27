@@ -355,14 +355,14 @@ template <std::size_t K, typename RecordView, typename Scorer = NoScorer>
   // flag, so the raising passes are the host's rounds; each round accepts at
   // least the best live record, so there are at most `uniqueCount`.
   bool first = true;
-  const auto rounds = algorithms::sweepToFixedPoint<1U>(runtime, arena, stream, uniqueCount, [&](Index* flags) {
+  const auto rounds = algorithms::sweepToFixedPoint(runtime, arena, stream, uniqueCount, [&](Index* changed) {
     if (!first) {
       algorithms::forEach(runtime, stream, uniqueCount, reset);
       algorithms::forEach(runtime, stream, uniqueCount, bid);
       algorithms::forEach(runtime, stream, uniqueCount, decide);
     }
     first = false;
-    algorithms::forEach(runtime, stream, uniqueCount, track_selection::Prune<K>{rankClusters.data(), rankCount.data(), live.data(), mask, sharedInnermost, flags});
+    algorithms::forEach(runtime, stream, uniqueCount, track_selection::Prune<K>{rankClusters.data(), rankCount.data(), live.data(), mask, sharedInnermost, changed});
   });
   if (rounds.status != StageStatus::kComplete) {
     return rounds.status;
