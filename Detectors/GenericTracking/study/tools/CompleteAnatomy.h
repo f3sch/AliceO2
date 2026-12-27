@@ -7659,24 +7659,6 @@ class CompleteAnatomy
       if (firstLink == kNoLink || second == kNoLink) {
         return kGraphLambda;
       }
-      // A link admits sources from a z range (`LayerLink::sourceMin/Max`,
-      // traced from the MC transitions): a row outside it makes no pair,
-      // whatever the predicates say.
-      // The source coordinate is the layer's second one: z on a barrel
-      // layer, r on a disc (`TrackletStage`, `secondCoordinate`).
-      const auto inRange = [&](std::uint32_t link, const TimedPoint& source) {
-        const auto z = static_cast<double>(secondCoordinate<Det>(Det::layerLinks[link].from, source.point.r, source.point.z));
-        return z >= Det::layerLinks[link].sourceMin && z <= Det::layerLinks[link].sourceMax;
-      };
-      if (!inRange(firstLink, a) || !inRange(second, b)) {
-        const auto link = inRange(firstLink, a) ? second : firstLink;
-        const auto& source = inRange(firstLink, a) ? b : a;
-        const auto z = static_cast<double>(secondCoordinate<Det>(Det::layerLinks[link].from, source.point.r, source.point.z));
-        if (record) {
-          ++mLinkRangeRefusals[std::format("{}->{} {} [{:.1f}, {:.1f}] by {:.1f}", static_cast<std::int32_t>(Det::layerLinks[link].from), static_cast<std::int32_t>(Det::layerLinks[link].to), z < Det::layerLinks[link].sourceMin ? "below" : "above", Det::layerLinks[link].sourceMin, Det::layerLinks[link].sourceMax, z < Det::layerLinks[link].sourceMin ? Det::layerLinks[link].sourceMin - z : z - Det::layerLinks[link].sourceMax)];
-        }
-        return kGraphLinkRange;
-      }
       // GCC 14 finds a path with `middle` one past the last layer once the
       // half width's helpers are inlined; `second` holds a link
       // out of `middle`, so there is none.
