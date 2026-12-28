@@ -121,6 +121,17 @@ template <std::size_t K>
   return with;
 }
 
+/// The \a count rows of \a rows without the one at the place \a at.
+template <std::size_t K>
+[[nodiscard]] GPUhdi() ClusterList<K> withoutRowAt(const ClusterList<K>& rows, std::uint32_t count, std::uint32_t at)
+{
+  ClusterList<K> without;
+  for (std::uint32_t k = 0; k < K; ++k) {
+    without.index[k] = k + 1U < count ? rows.index[k < at ? k : k + 1U] : ClusterList<K>::kNoCluster;
+  }
+  return without;
+}
+
 /// The row just put at the place \a at of track \a track of \a tracks, whose
 /// count holds it, counted among those added to the track: next to or among the
 /// outward ones to them, among the inward ones to them, else to neither.

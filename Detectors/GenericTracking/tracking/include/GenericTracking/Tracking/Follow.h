@@ -1512,6 +1512,28 @@ struct Resolve {
   }
 };
 
+/// The \a count rows \a track of a track with the first \a outward outward and
+/// the first \a inward inward rows of \a proposal, innermost first.
+template <std::size_t K>
+[[nodiscard]] GPUhdi() ClusterList<K> joinedRows(const std::uint32_t* track, std::uint32_t count, const FollowProposal<K>& proposal, std::uint32_t outward, std::uint32_t inward)
+{
+  ClusterList<K> joined;
+  std::uint32_t n = 0U;
+  for (std::uint32_t i = inward; i-- > 0U;) {
+    joined.index[n++] = proposal.inward[i];
+  }
+  for (std::uint32_t i = 0; i < count; ++i) {
+    joined.index[n++] = track[i];
+  }
+  for (std::uint32_t i = 0; i < outward; ++i) {
+    joined.index[n++] = proposal.outward[i];
+  }
+  while (n < K) {
+    joined.index[n++] = ClusterList<K>::kNoCluster;
+  }
+  return joined;
+}
+
 template <std::size_t K>
 struct Combine {
   const ClusterList<K>* original = nullptr;
@@ -1525,21 +1547,8 @@ struct Combine {
   {
     const std::uint32_t track = trackOffset + element;
     const auto& proposal = proposals[element];
-    ClusterList<K> combined;
-    for (std::uint32_t i = 0; i < K; ++i) {
-      combined.index[i] = ClusterList<K>::kNoCluster;
-    }
-    for (std::uint32_t i = 0; i < proposal.inwardCount; ++i) {
-      combined.index[i] = proposal.inward[proposal.inwardCount - i - 1U];
-    }
     const std::uint32_t kept = originalCount[track];
-    for (std::uint32_t i = 0; i < kept; ++i) {
-      combined.index[static_cast<std::uint32_t>(proposal.inwardCount) + i] = original[track].index[i];
-    }
-    for (std::uint32_t i = 0; i < proposal.outwardCount; ++i) {
-      combined.index[static_cast<std::uint32_t>(proposal.inwardCount) + kept + i] = proposal.outward[i];
-    }
-    rows[element] = combined;
+    rows[element] = joinedRows(original[track].index, kept, proposal, proposal.outwardCount, proposal.inwardCount);
     counts[element] = static_cast<std::uint8_t>(kept + proposal.inwardCount + proposal.outwardCount);
   }
 };
@@ -1560,18 +1569,8 @@ template <std::size_t K, typename Accept>
   for (std::uint32_t length = outwardAdded + inwardAdded; length-- > 1U;) {
     const auto outward = length < outwardAdded ? length : outwardAdded;
     const auto inward = length - outward;
-    ClusterList<K> prefix{};
-    std::uint32_t n = 0U;
-    for (std::uint32_t i = inward; i-- > 0U;) {
-      prefix.index[n++] = proposal.inward[i];
-    }
-    for (std::uint32_t i = 0; i < trackCount; ++i) {
-      prefix.index[n++] = track[i];
-    }
-    for (std::uint32_t i = 0; i < outward; ++i) {
-      prefix.index[n++] = proposal.outward[i];
-    }
-    if (accept(prefix, static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(outward), static_cast<std::uint8_t>(inward))) {
+    const auto prefix = joinedRows(track, trackCount, proposal, outward, inward);
+    if (accept(prefix, static_cast<std::uint8_t>(trackCount + length), static_cast<std::uint8_t>(outward), static_cast<std::uint8_t>(inward))) {
       proposal.outwardCount = static_cast<std::uint8_t>(outward);
       proposal.inwardCount = static_cast<std::uint8_t>(inward);
       return true;
@@ -1706,15 +1705,7 @@ struct TrimAmbiguous {
     while (added != 0U && count > 1U) {
       const std::uint32_t row = outwardEnd ? rows.index[count - 1U] : rows.index[0];
       const LayerID layer = geometry->surface(frame->measurements().surface[row]).layer;
-      ClusterList<kMaxClusters> shorterRows = rows;
-      if (outwardEnd) {
-        shorterRows.index[count - 1U] = ClusterList<kMaxClusters>::kNoCluster;
-      } else {
-        for (std::uint32_t i = 0; i + 1U < count; ++i) {
-          shorterRows.index[i] = rows.index[i + 1U];
-        }
-        shorterRows.index[count - 1U] = ClusterList<kMaxClusters>::kNoCluster;
-      }
+      const auto shorterRows = withoutRowAt(rows, count, outwardEnd ? count - 1U : 0U);
       const auto shorter = static_cast<std::uint8_t>(count - 1U);
       countWork(WorkCounter::kFollowTrimFits);
       // The double solve: the fit is written as the track (`writeFit`).

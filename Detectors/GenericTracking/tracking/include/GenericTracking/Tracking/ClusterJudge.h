@@ -155,14 +155,11 @@ template <DetectorLayout Det, typename Tracks>
 template <DetectorLayout Det>
 [[nodiscard]] GPUhdi() JudgedRows<Det> withoutRow(const JudgedRows<Det>& from, std::uint32_t place)
 {
-  using Rows = ClusterList<maxChainLayers<Det>>;
   JudgedRows<Det> next;
   next.count = from.count - 1U;
   next.inward = from.inward - (place < from.inward ? 1U : 0U);
   next.outward = from.outward - (place >= from.count - from.outward ? 1U : 0U);
-  for (std::uint32_t i = 0; i < maxChainLayers<Det>; ++i) {
-    next.rows.index[i] = i < next.count ? from.rows.index[i < place ? i : i + 1U] : Rows::kNoCluster;
-  }
+  next.rows = withoutRowAt(from.rows, from.count, place);
   return next;
 }
 
