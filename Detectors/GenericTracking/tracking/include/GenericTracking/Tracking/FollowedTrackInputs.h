@@ -92,20 +92,17 @@ GPUhdi() void fillInputs(const Tracks& tracks, std::uint32_t track, const TimeFr
   const auto& state = tracks.state[track];
   const auto* rows = tracks.clusters[track].index;
   const auto& measurements = frame.measurements();
-  const Scalar absQOverP = CAMath::Abs(state.qOverP());
-  Scalar sinTheta = 0.F;
-  Scalar cosTheta = 0.F;
-  sincosOf(state.theta(), sinTheta, cosTheta);
+  const auto read = track_selection::stateInputs(state);
   const auto dof = static_cast<Scalar>(CAMath::Max(static_cast<std::int32_t>(tracks.ndf[track]), 1));
   inputs[kFollowedChi2PerDof] = tracks.chi2[track] / dof;
   inputs[kFollowedOutwardChi2PerDof] = tracks.outwardChi2[track] / dof;
-  inputs[kFollowedPt] = absQOverP > 0.F ? CAMath::Abs(sinTheta) / absQOverP : 0.F;
-  inputs[kFollowedRelErrQOverP] = absQOverP > 0.F ? CAMath::Sqrt(CAMath::Max(state.variance(kQOverP), 0.F)) / absQOverP : 0.F;
-  inputs[kFollowedImpact] = distanceToAxis(measurements.x[rows[0]], measurements.y[rows[0]], state.phi(), propagator.curvature(state.qOverP(), sinTheta));
+  inputs[kFollowedPt] = read.pt;
+  inputs[kFollowedRelErrQOverP] = read.relErrQOverP;
+  inputs[kFollowedImpact] = distanceToAxis(measurements.x[rows[0]], measurements.y[rows[0]], state.phi(), propagator.curvature(state.qOverP(), read.sinTheta));
   inputs[kFollowedWidth] = static_cast<float>(tracks.widthPS[track]);
   inputs[kFollowedCount] = static_cast<float>(count);
   inputs[kFollowedKinks] = static_cast<float>(tracks.kinks[track]);
-  inputs[kFollowedAbsEta] = logOf((1.F + CAMath::Abs(cosTheta)) / CAMath::Abs(sinTheta));
+  inputs[kFollowedAbsEta] = read.absEta;
   for (std::uint32_t input = kFollowedFirstLayer; input < kNFollowedTrackInputs<Det>; ++input) {
     inputs[input] = 0.F;
   }
