@@ -883,13 +883,6 @@ std::vector<Hit> hitsWithLonelyRows()
 
 } // namespace
 
-/// An iteration whose end the arena refuses -- in the gather, the
-/// selection, the refit's storage, the track chunk -- fails and leaves the
-/// used mask and the tracks as they were: nothing kept, and the next
-/// iteration runs on a free mask, as a host run of that iteration alone
-/// does. Without the follow: a run that follows sorts the layers'
-/// occupancy when the timeframe begins, in more scratch than an end takes,
-/// so no arena would begin the timeframe and then refuse an end.
 /// The seeding-vertex pass on the device, configured after the tracking's
 /// iterations, on the two collisions and, in a frame of its own, two tracks
 /// whose vertex only the rerun at the lower floor finds: the host's vertex
@@ -972,6 +965,13 @@ BOOST_AUTO_TEST_CASE(TheSeedingVertexPassGivesTheHostsListAndTracks)
   BOOST_CHECK_THROW(static_cast<void>(tracker->findVertices(host->iterationCount() + 1U, settings, Fixture::kBeamConstraint, found)), std::invalid_argument);
 }
 
+/// An iteration whose end the arena refuses -- in the gather, the
+/// selection, the refit's storage, the track chunk -- fails and leaves the
+/// used mask and the tracks as they were: nothing kept, and the next
+/// iteration runs on a free mask, as a host run of that iteration alone
+/// does. Without the follow: a run that follows sorts the layers'
+/// occupancy when the timeframe begins, in more scratch than an end takes,
+/// so no arena would begin the timeframe and then refuse an end.
 BOOST_AUTO_TEST_CASE(AFailedEndLeavesTheMaskAndTheTracks)
 {
   auto* device = runtime();
