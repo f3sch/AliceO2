@@ -206,21 +206,21 @@ FollowProposal<K> recordFollow(const Refollow& refollow, const BoundTrackState& 
 /// with its window's material on the plane's layer (`follow::windowMaterial`),
 /// as the window's candidates take it: the state there and its factors;
 /// false where either fails.
-template <DetectorLayout Det, typename Prop, typename Material>
-[[nodiscard]] bool followStepTo(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const Material& material, const BoundParameters& state, const CovarianceFactors& factors, const TrackingSurface& plane, PropagationDirection direction, BoundParameters& predicted, CovarianceFactors& predictedFactors)
+template <DetectorLayout Det, typename Prop>
+[[nodiscard]] bool followStepTo(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const BoundParameters& state, const CovarianceFactors& factors, const TrackingSurface& plane, PropagationDirection direction, BoundParameters& predicted, CovarianceFactors& predictedFactors)
 {
   detail::StepMaterial traversed;
-  return follow::windowMaterial(propagator, parameters, geometry, material, state, factors, plane.layer, direction, traversed) &&
+  return follow::windowMaterial(propagator, parameters, geometry, detail::LinkSteps{}, state, factors, plane.layer, direction, traversed) &&
          follow::transportCandidate(propagator, geometry, detail::GivenMaterial{traversed}, plane, direction, state, factors, predicted, predictedFactors);
 }
 
 /// That step to \a measurement's plane, updated with it: the state, its
 /// factors and the update's chi2; false where any part fails.
-template <DetectorLayout Det, typename Prop, typename Material>
-[[nodiscard]] bool followUpdateAt(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const Material& material, const BoundParameters& state, const CovarianceFactors& factors, const Measurement& measurement, PropagationDirection direction, BoundParameters& updated, CovarianceFactors& updatedFactors, Scalar& chi2)
+template <DetectorLayout Det, typename Prop>
+[[nodiscard]] bool followUpdateAt(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const BoundParameters& state, const CovarianceFactors& factors, const Measurement& measurement, PropagationDirection direction, BoundParameters& updated, CovarianceFactors& updatedFactors, Scalar& chi2)
 {
   detail::StepMaterial traversed;
-  return follow::windowMaterial(propagator, parameters, geometry, material, state, factors, geometry.planeOf(measurement).layer, direction, traversed) &&
+  return follow::windowMaterial(propagator, parameters, geometry, detail::LinkSteps{}, state, factors, geometry.planeOf(measurement).layer, direction, traversed) &&
          follow::updateCandidate(propagator, geometry, detail::GivenMaterial{traversed}, measurement, direction, state, factors, updated, updatedFactors, chi2);
 }
 

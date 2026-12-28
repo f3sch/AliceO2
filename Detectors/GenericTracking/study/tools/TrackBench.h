@@ -1754,7 +1754,7 @@ inline std::string describeVertexAgreement(const SeedingVertexerResult& device, 
 /// the configured iterations after it. 0 when every pass completed, 2 when
 /// one failed (a pass over the pool's limit), which ends the study.
 template <DetectorLayout Det>
-std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, const TimeFrame<Det>& frame, const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, std::span<const IterationSettings> settings, const BeamLine& beamLine, std::span<const SeedingVertex> vertices, std::int32_t blocksPerSlice, std::uint64_t model, BoundedMemoryResource& pool, const TrackingGeometry<Det>& tracking, const o2::base::MatLayerCylSet& material, const Propagator& propagator)
+std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, const TimeFrame<Det>& frame, const study::TrackingTruth& truth, const study::ComparisonSettings& comparison, std::span<const IterationSettings> settings, const BeamLine& beamLine, std::span<const SeedingVertex> vertices, std::int32_t blocksPerSlice, std::uint64_t model, BoundedMemoryResource& pool, const TrackingGeometry<Det>& tracking, const Propagator& propagator)
 {
   using Clock = std::chrono::steady_clock;
   const auto& param = recoParam<Det>();
@@ -1828,7 +1828,7 @@ std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, c
     };
     // The road fit stage's tests on one road (`roadFitRefusal`).
     const auto& parameters = tracker.iteration(pass);
-    const typename study::SeedingStrategy<Det>::Refit refit = [&](std::span<const std::uint32_t> road) { return roadFitRefusal(parameters, propagator, tracking, material, frame, road); };
+    const typename study::SeedingStrategy<Det>::Refit refit = [&](std::span<const std::uint32_t> road) { return roadFitRefusal(parameters, propagator, tracking, detail::LinkSteps{}, frame, road); };
     const auto rows = study.endPass(settings[pass],
                                     {
                                       .seconds = seconds,
@@ -1866,7 +1866,7 @@ std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, c
 template <DetectorLayout Det>
 struct IterationStudies {
   TakenRows taken;
-  std::optional<FollowAnatomy<Det, o2::base::MatLayerCylSet>> follow;
+  std::optional<FollowAnatomy<Det>> follow;
   std::optional<study::JoinStudy<Det>> join;
   bool fakes = false;
 
@@ -1885,10 +1885,10 @@ struct IterationStudies {
   [[nodiscard]] bool active() const { return fakes || follow.has_value() || join.has_value(); }
 
   template <typename Observation>
-  void observe(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const o2::base::MatLayerCylSet& material, const Propagator& propagator)
+  void observe(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Propagator& propagator)
   {
     if (follow) {
-      follow->observe(iteration, parameters, frame, geometry, material, propagator);
+      follow->observe(iteration, parameters, frame, geometry, propagator);
     }
     if (fakes) {
       recordTakenRows(iteration, taken);
@@ -2569,7 +2569,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
         }
         static_cast<void>(seedingReal->endPass(settings[iteration.iteration], {.seconds = seconds}, std::cout, &seedingRealJson));
       }
-      studies.observe(iteration, observed.iteration(iteration.iteration), frame, tracking, *material, propagator);
+      studies.observe(iteration, observed.iteration(iteration.iteration), frame, tracking, propagator);
       if (studies.join) {
         studies.join->observe(iteration, observed, frame, tracking, propagator);
       }
@@ -2660,7 +2660,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     if (!truth) {
       throw std::runtime_error("--seeding-strategy needs the MC truth");
     }
-    return seedingStrategy<Det>(options, tracker, frame, *truth, comparison, settings, input.beamLine, input.vertices, blocksPerSlice, modelDigest, *pool, tracking, *material, propagator);
+    return seedingStrategy<Det>(options, tracker, frame, *truth, comparison, settings, input.beamLine, input.vertices, blocksPerSlice, modelDigest, *pool, tracking, propagator);
   }
   const bool deviceVertexing = vertexing && device;
   bool referenceSame = true;
