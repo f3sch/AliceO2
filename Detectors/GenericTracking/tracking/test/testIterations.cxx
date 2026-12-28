@@ -663,7 +663,7 @@ FramedRun trackFramed(const Fixture& fixture, std::int32_t widthBlocks, const st
   const auto view = result.store->tracks().view();
   for (std::uint32_t i = 0; i < result.store->size(); ++i) {
     const auto index = fixture.frame->measurement(result.store->rows(i)[0]).clusterIndex / kLayers;
-    run.times[index] = {.start = view.timePS[i], .width = view.widthPS[i]};
+    run.times[index] = timeBoxAt(view, i);
   }
   return run;
 }

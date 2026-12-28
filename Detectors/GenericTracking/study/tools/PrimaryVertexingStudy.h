@@ -224,7 +224,7 @@ std::vector<std::uint64_t> writeTrackTruth(const std::string& prefix, std::span<
         }
       }
       siliconRows.push_back(ref.row);
-      const TimeEstPS box{.start = rows.timePS[ref.row], .width = rows.widthPS[ref.row]};
+      const auto box = timeBoxAt(rows, ref.row);
       if (silicon.isCompatible(box)) {
         silicon += box;
       } else {

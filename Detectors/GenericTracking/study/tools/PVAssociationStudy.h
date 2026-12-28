@@ -163,7 +163,7 @@ template <DetectorLayout Det>
     if (!refitRow(ref)) {
       continue;
     }
-    const TimeEstPS row{.start = rows.timePS[ref.row], .width = rows.widthPS[ref.row]};
+    const auto row = timeBoxAt(rows, ref.row);
     if constexpr (requires { Det::kInnerTOFLayer; }) {
       const auto layer = geometry.surface(rows.surface[ref.row]).layer;
       if (layer == Det::kInnerTOFLayer) {
