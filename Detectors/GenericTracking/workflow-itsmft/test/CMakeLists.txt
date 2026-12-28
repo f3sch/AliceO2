@@ -19,5 +19,5 @@ function(gtrk_workflow_itsmft_test name source)
 endfunction()
 
 gtrk_workflow_itsmft_test(alice-layouts testAliceLayouts.cxx O2::ITSBase O2::MFTBase O2::MathUtils)
-gtrk_workflow_itsmft_test(alice-clusters testAliceClusters.cxx O2::DataFormatsITSMFT O2::CommonConstants O2::CommonUtils)
+gtrk_workflow_itsmft_test(alice-clusters testAliceClusters.cxx O2::DataFormatsITSMFT O2::ITSMFTTracking O2::CommonConstants O2::CommonUtils)
 gtrk_workflow_itsmft_test(disc-chain-pulls testDiscChainPulls.cxx O2::MFTBase O2::MathUtils)
