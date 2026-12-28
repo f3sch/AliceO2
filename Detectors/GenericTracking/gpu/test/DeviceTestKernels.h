@@ -29,6 +29,7 @@
 #include "GenericTracking/Tracking/Triplet.h"
 #include "GenericTracking/Tracking/TripletCut.h"
 
+#include "PropagationProbe.h"
 #include "SyntheticStage.h"
 #include "ToyBarrel8.h"
 #include "UniformMaterial.h"
@@ -157,13 +158,7 @@ struct PathBoundsResult {
 };
 #endif
 
-struct PropagationProbe {
-  Propagator prop;
-  BoundTrackState before;
-  TrackingSurface from;
-  TrackingSurface to;
-  PropagationDirection direction = PropagationDirection::kForward;
-};
+/// What the device's propagation of a PropagationProbe gave.
 struct PropagationAnswer {
   BoundTrackState after;
   PropagationResult result;

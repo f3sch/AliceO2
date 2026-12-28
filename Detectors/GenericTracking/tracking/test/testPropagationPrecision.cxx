@@ -32,8 +32,6 @@
 
 #include "PropagationPrecisionFixture.h"
 
-#include <boost/random/mersenne_twister.hpp>
-#include <boost/random/uniform_real_distribution.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include <algorithm>
@@ -51,72 +49,15 @@ using namespace propagation_precision;
 /// A million steps over the accepted geometry, both charges and both fields.
 BOOST_AUTO_TEST_CASE(PropagationClosesOnItsOwnHelixWithinOneMicron)
 {
-  boost::random::mt19937_64 rng(20260928);
-  boost::random::uniform_real_distribution<double> uniform(0., 1.);
-  const auto sample = [&](double low, double high) { return low + (high - low) * uniform(rng); };
-  constexpr std::int32_t trials = 1000000;
   Worst worst;
-
-  for (std::int32_t trial = 0; trial < trials; ++trial) {
-    const double phi = sample(-kPi<double>, kPi<double>);
-    const double theta = sample(0.01, kPi<double> - 0.01);
-    const double pt = std::exp(sample(std::log(0.03), std::log(10000.)));
-    const double charge = trial % 2 == 0 ? 1. : -1.;
-    const double radius = sample(0., 90.);
-    const double azimuth = sample(-kPi<double>, kPi<double>);
-    const auto from = planeAt(radius * std::cos(azimuth), radius * std::sin(azimuth), sample(-300., 300.), sample(-kPi<double>, kPi<double>), trial % 3 == 0, 1);
-
-    BoundTrackState initial;
-    initial.surface = from.id;
-    initial.par[kLoc0] = static_cast<float>(sample(-1.5, 1.5));
-    initial.par[kLoc1] = static_cast<float>(sample(-3.5, 3.5));
-    initial.par[kPhi] = static_cast<float>(phi);
-    initial.par[kTheta] = static_cast<float>(theta);
-    initial.par[kQOverP] = static_cast<float>(charge * std::sin(theta) / pt);
-
-    Propagator prop;
-    prop.bzKiloGauss = trial % 5 == 0 ? -20.F : 20.F;
-    if (trial % 17 == 0) {
-      prop.bzKiloGauss = 0.F; // a straight track, and the second root at infinity
+  sweep([&](const PropagationProbe& probe) {
+    auto state = probe.before;
+    const auto result = propagate(probe.prop, state, probe.from, probe.to, probe.direction);
+    if (result.status == PropagationStatus::kOk || result.status == PropagationStatus::kOutOfBounds) {
+      worst.add(closure(probe.prop, probe.before, state, probe.from, probe.to, result.pathLength));
     }
-
-    // Put the target on a point of the track, so that the sweep asks for
-    // crossings that exist rather than for mostly misses.
-    const double path = sample(0.001, 300.) * (trial % 7 == 0 ? -1. : 1.);
-    const auto direction = path > 0. ? PropagationDirection::kForward : PropagationDirection::kBackward;
-    const double turn = static_cast<double>(initial.qOverP()) * static_cast<double>(prop.bzKiloGauss) * static_cast<double>(constants::math::B2C) * path;
-    if (std::abs(turn) > 3.1) {
-      continue; // beyond a half turn the root policy, not the arithmetic, decides
-    }
-    ExactScalar origin[3]{};
-    surfaceToGlobal(from, static_cast<ExactScalar>(initial.loc0()), static_cast<ExactScalar>(initial.loc1()), origin);
-    const double transverse = path * std::sin(static_cast<double>(initial.theta()));
-    const double along = transverse * sinc(turn);
-    const double across = transverse * versine(turn);
-    const double endX = origin[0] + along * std::cos(static_cast<double>(initial.phi())) - across * std::sin(static_cast<double>(initial.phi()));
-    const double endY = origin[1] + along * std::sin(static_cast<double>(initial.phi())) + across * std::cos(static_cast<double>(initial.phi()));
-    const double endZ = origin[2] + path * std::cos(static_cast<double>(initial.theta()));
-    auto to = planeAt(endX, endY, endZ, sample(-kPi<double>, kPi<double>), trial % 3 == 1, 2);
-    // Slide the target's origin inside its own plane. The plane is unchanged,
-    // but the crossing is no longer at its centre -- and the offset along the
-    // line is what a grazing crossing amplifies, so a sweep that always lands
-    // on the origin never asks the question.
-    const double offset[2] = {sample(-5., 5.), sample(-5., 5.)};
-    slideOrigin(to, offset[0], offset[1]);
-
-    auto state = initial;
-    const auto result = propagate(prop, state, from, to, direction);
-    if (result.status != PropagationStatus::kOk && result.status != PropagationStatus::kOutOfBounds) {
-      continue;
-    }
-    worst.add(closure(prop, initial, state, from, to, result.pathLength));
-  }
-
-  worst.report("sweep");
-  BOOST_TEST(worst.checked > trials / 2);
-  BOOST_TEST(worst.value.position < kUm);
-  BOOST_TEST(worst.value.plane < kUm);
-  BOOST_TEST(worst.value.azimuth < 1.e-6);
+  });
+  checkSweep(worst, "sweep");
 }
 
 /// The conditioning the sweep only reaches by accident: either side of the
