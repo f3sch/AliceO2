@@ -434,27 +434,33 @@ struct SecondaryVertexReport {
   double handOnSeconds = 0.;
 };
 
-/// A pair candidate before its fit (`pairCut`): its group, its tracks and
-/// their entries under its channel, the groups its tracks share, and the
-/// legs at its start; NaN where it has none.
-struct PairCandidate {
+/// Two legs, a positive and a negative track of a group under a species
+/// each, their entries, the groups both share, and their values at their
+/// helices' closest approach, their start (`startLegs`); NaN where they have
+/// none.
+struct LegsAtStart {
   static constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
-  std::uint32_t group = 0U; ///< the first group its tracks share
+  std::uint32_t group = 0U; ///< the first group they share
   std::uint32_t positive = 0U;
   std::uint32_t negative = 0U;
-  std::uint32_t channel = 0U;  ///< in the channels (`secondaryVertexChannels`)
   std::int32_t ePositive = -1; ///< the daughter table's entries
   std::int32_t eNegative = -1;
-  std::uint32_t sharedEnd = 0U;               ///< one after the last group its tracks share
-  decay_fit_detail::HelixApproach approach{}; ///< the legs' helices' closest approach, its start; not found without both refits
-  Vec3D pPositive{};                          ///< the legs' momenta at the start [GeV]
+  std::uint32_t sharedEnd = 0U;               ///< one after the last group they share
+  decay_fit_detail::HelixApproach approach{}; ///< their helices' closest approach; not found without both refits
+  Vec3D pPositive{};                          ///< their momenta at the start [GeV]
   Vec3D pNegative{};
-  std::array<float, 2> cotTheta{kNaN, kNaN}; ///< the legs', positive then negative
+  std::array<float, 2> cotTheta{kNaN, kNaN}; ///< positive then negative
   float gapZ = kNaN;                         ///< the helices' z gap at the start [cm]
-  float mass = kNaN;                         ///< the pair's mass at the start under its channel [GeV]
-  float qT = kNaN;                           ///< its Armenteros qT there [GeV]
-  double spread = kNaN;                      ///< how far its start may lie off along the legs (`startSpread`) [cm]; double as the start
-  float flight = kNaN;                       ///< its start's flight along its momentum, in its sigma (`startFlight`)
+  float mass = kNaN;                         ///< the two's mass there under their species [GeV]
+  float qT = kNaN;                           ///< the positive's Armenteros qT there [GeV]
+  double spread = kNaN;                      ///< how far the start may lie off along the legs (`startSpread`) [cm]; double as the start
+};
+
+/// A pair candidate before its fit (`pairCut`): its tracks at its start under
+/// its channel's species.
+struct PairCandidate : LegsAtStart {
+  std::uint32_t channel = 0U; ///< in the channels (`secondaryVertexChannels`)
+  float flight = kNaN;        ///< its start's flight along its momentum, in its sigma (`startFlight`)
   SecondaryVertexCut cut = SecondaryVertexCut::kNoStart;
 };
 
@@ -524,28 +530,12 @@ struct CascadeFit {
   [[nodiscard]] bool tracked() const { return untracked != nullptr; }
 };
 
-/// A three-body decay's seed (`seedCut`): a positive and a negative track of
-/// a group under one seed kind -- the species pair of the three-body
-/// channels' first two tracks --, the groups both share, and the legs at
-/// their helices' closest approach, the three's start; NaN where it has
-/// none. Kept (`SecondarySeed`) where some channel of its kind takes it.
-struct SeedCandidate {
-  static constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
-  std::uint32_t group = 0U; ///< the first group its tracks share
-  std::uint32_t positive = 0U;
-  std::uint32_t negative = 0U;
-  std::uint32_t kind = 0U; ///< its seed kind
-  std::int32_t ePositive = -1;
-  std::int32_t eNegative = -1;
-  std::uint32_t sharedEnd = 0U;
-  decay_fit_detail::HelixApproach approach{}; ///< not found without both refits
-  Vec3D pPositive{};                          ///< the legs' momenta at the start [GeV]
-  Vec3D pNegative{};
-  double spread = kNaN; ///< how far its start may lie off along the legs (`startSpread`) [cm]; double as the start
-  std::array<float, 2> cotTheta{kNaN, kNaN};
-  float gapZ = kNaN;
-  float mass = kNaN;           ///< its mass at the start under its kind's species [GeV]
-  float qT = kNaN;             ///< its positive track's Armenteros qT there [GeV]
+/// A three-body decay's seed (`seedCut`): two tracks at their start, the
+/// three's, under one seed kind (the species pair of the three-body
+/// channels' first two tracks). Kept (`SecondarySeed`) where some channel of
+/// its kind takes it.
+struct SeedCandidate : LegsAtStart {
+  std::uint32_t kind = 0U;     ///< its seed kind
   std::uint32_t channels = 0U; ///< bit k: its kind's channel k took it (`seedCut`)
 };
 
@@ -561,7 +551,7 @@ struct SecondarySeed {
   std::uint32_t sharedFirst = 0U;
   std::uint32_t sharedEnd = 0U;
   Vec3D start{};      ///< the three's start: the seed's approach
-  double spread = 0.; ///< as `SeedCandidate::spread`; double as the start
+  double spread = 0.; ///< as `LegsAtStart::spread`; double as the start
   Vec3D pPositive{};
   Vec3D pNegative{};
   std::uint32_t channels = 0U; ///< as `SeedCandidate::channels`
@@ -631,7 +621,7 @@ concept SecondaryVertexSink = requires(Sink& sink, std::uint32_t slice, const Pa
 /// its direction the tangent of its transverse circle at \a at, turned the
 /// way the leg runs at its innermost measurement; the innermost direction for
 /// a straight leg. In double: the cuts take differences of squares of these
-/// momenta (`startPair`).
+/// momenta (`massAndQTOf`).
 [[nodiscard]] inline Vec3D momentumAt(const DecayDaughter& leg, const Vec3D& at)
 {
   const auto& state = leg.innermost;
@@ -818,48 +808,64 @@ struct SecondaryVertexCuts {
   return best;
 }
 
-/// Pair candidate \a pair's legs at its start, from its entries in
-/// \a daughters into \a candidate (its start for the fit too): a leg whose
-/// refit failed leaves it without one. The mass and qT in double: E^2 - p^2
-/// and p^2 - pL^2 lose their digits with the momentum, and at 100 GeV float
-/// leaves the qT several MeV off, a fair part of its margin.
-template <DetectorLayout Det>
-void startPair(PairCandidate& pair, DecayCandidate& candidate, std::span<const DecayHypothesis> hypotheses, const DaughterSource<Det>& daughters, std::uint32_t points)
+/// The mass and an Armenteros qT of particles at one point (`massAndQTOf`)
+/// [GeV].
+struct MassAndQT {
+  float mass = std::numeric_limits<float>::quiet_NaN();
+  float qT = std::numeric_limits<float>::quiet_NaN();
+};
+
+/// The invariant mass of particles of \a momenta and \a masses [GeV], and
+/// particle \a which's momentum across their summed one (its Armenteros qT;
+/// NaN for a sum of zero). In double: E^2 - p^2 and p^2 - pL^2 lose their
+/// digits with the momentum, and at 100 GeV float leaves the qT several MeV
+/// off, a fair part of its margin.
+template <std::size_t N>
+[[nodiscard]] MassAndQT massAndQTOf(const std::array<Vec3D, N>& momenta, const std::array<double, N>& masses, std::uint32_t which)
 {
-  const auto entries = daughters.table->view();
-  const auto refitted = [&](std::int32_t e) { return entries.status[static_cast<std::uint32_t>(e)] == PropagationStatus::kOk; };
-  if (!refitted(pair.ePositive) || !refitted(pair.eNegative)) {
+  decay_fit_detail::MomentumSum<double> sum;
+  for (std::uint32_t k = 0; k < N; ++k) {
+    sum.add(momenta[k], std::sqrt(dotOf(momenta[k], momenta[k]) + (masses[k] * masses[k])));
+  }
+  MassAndQT out{.mass = static_cast<float>(std::sqrt(std::max(sum.massSquared(), 0.)))};
+  const double p = std::sqrt(sum.squared());
+  if (p > 0.) {
+    const auto& one = momenta[which];
+    const double along = dotOf(one, sum.vector) / p;
+    out.qT = static_cast<float>(std::sqrt(std::max(dotOf(one, one) - (along * along), 0.)));
+  }
+  return out;
+}
+
+/// \a legs' values at their start, from their entries in \a daughters, under
+/// \a masses (positive, negative) [GeV]; none where a leg's refit failed or
+/// their helices have no closest approach.
+template <DetectorLayout Det>
+void startLegs(LegsAtStart& legs, const std::array<double, 2>& masses, const DaughterSource<Det>& daughters)
+{
+  const std::array<std::uint32_t, 2> entries{static_cast<std::uint32_t>(legs.ePositive), static_cast<std::uint32_t>(legs.eNegative)};
+  const auto status = daughters.table->view().status;
+  if (status[entries[0]] != PropagationStatus::kOk || status[entries[1]] != PropagationStatus::kOk) {
     return;
   }
-  static_cast<void>(startDecayCandidate(candidate, hypotheses, daughters, points));
-  const auto legs = candidateDaughters(candidate, daughters);
-  const auto entryOf = [](const DecayDaughter& daughter) { return decay_fit_detail::StartEntry{.state = &daughter.innermost, .surface = &daughter.surface, .propagator = &daughter.propagator}; };
-  pair.approach = decay_fit_detail::approachOf(entryOf(legs[0]), entryOf(legs[1]));
-  if (!pair.approach.found) {
+  const std::array<DecayDaughter, 2> leg{daughterOf(daughters, entries[0]), daughterOf(daughters, entries[1])};
+  const auto startEntryOf = [](const DecayDaughter& daughter) { return decay_fit_detail::StartEntry{.state = &daughter.innermost, .surface = &daughter.surface, .propagator = &daughter.propagator}; };
+  legs.approach = decay_fit_detail::approachOf(startEntryOf(leg[0]), startEntryOf(leg[1]));
+  if (!legs.approach.found) {
     return;
   }
-  pair.gapZ = static_cast<float>(pair.approach.gapZ);
+  legs.gapZ = static_cast<float>(legs.approach.gapZ);
   for (std::uint32_t slot = 0; slot < 2U; ++slot) {
-    const Scalar theta = legs[slot].innermost.theta();
-    pair.cotTheta[slot] = std::cos(theta) / std::sin(theta);
+    const Scalar theta = leg[slot].innermost.theta();
+    legs.cotTheta[slot] = std::cos(theta) / std::sin(theta);
   }
-  const auto& hypothesis = hypotheses[pair.channel];
-  const auto& start = pair.approach.start;
-  pair.spread = startSpread(legs[0], legs[1], start);
-  pair.pPositive = momentumAt(legs[0], start);
-  pair.pNegative = momentumAt(legs[1], start);
-  const auto& pPositive = pair.pPositive;
-  const auto& pNegative = pair.pNegative;
-  const Vec3D pPair{pPositive[0] + pNegative[0], pPositive[1] + pNegative[1], pPositive[2] + pNegative[2]};
-  const double mPositive = massOf(hypothesis.species[0]);
-  const double mNegative = massOf(hypothesis.species[1]);
-  const double energy = std::sqrt(dotOf(pPositive, pPositive) + (mPositive * mPositive)) + std::sqrt(dotOf(pNegative, pNegative) + (mNegative * mNegative));
-  pair.mass = static_cast<float>(std::sqrt(std::max((energy * energy) - dotOf(pPair, pPair), 0.)));
-  const double pairP = std::sqrt(dotOf(pPair, pPair));
-  if (pairP > 0.) {
-    const double along = dotOf(pPositive, pPair) / pairP;
-    pair.qT = static_cast<float>(std::sqrt(std::max(dotOf(pPositive, pPositive) - (along * along), 0.)));
-  }
+  const auto& start = legs.approach.start;
+  legs.spread = startSpread(leg[0], leg[1], start);
+  legs.pPositive = momentumAt(leg[0], start);
+  legs.pNegative = momentumAt(leg[1], start);
+  const auto values = massAndQTOf<2>({legs.pPositive, legs.pNegative}, masses, 0U);
+  legs.mass = values.mass;
+  legs.qT = values.qT;
 }
 
 /// Two legs' z gap at their start \a gapZ across them: |gap z| sin(theta),
@@ -896,8 +902,7 @@ void startPair(PairCandidate& pair, DecayCandidate& candidate, std::span<const D
 
 /// Cascade candidate \a cascade's legs at its start, from \a daughters into
 /// \a candidate (its start for the fit too): the composite's legs and its
-/// own track; none where that track's refit failed. The mass and qT in
-/// double, as `startPair`'s.
+/// own track; none where that track's refit failed.
 template <DetectorLayout Det>
 void startCascade(CascadeCandidate& cascade, DecayCandidate& candidate, std::span<const DecayHypothesis> hypotheses, const DaughterSource<Det>& daughters, std::uint32_t points)
 {
@@ -916,19 +921,10 @@ void startCascade(CascadeCandidate& cascade, DecayCandidate& candidate, std::spa
   const auto b = momentumAt(legs[1], cascade.compositeStart);
   cascade.pComposite = {a[0] + b[0], a[1] + b[1], a[2] + b[2]};
   cascade.pBachelor = momentumAt(legs[2], cascade.cascadeStart);
-  const auto& pComposite = cascade.pComposite;
-  const auto& pBachelor = cascade.pBachelor;
-  const Vec3D pCascade{pComposite[0] + pBachelor[0], pComposite[1] + pBachelor[1], pComposite[2] + pBachelor[2]};
   const auto& hypothesis = hypotheses[cascade.channel];
-  const double mComposite = hypotheses[hypothesis.composites[0]].massGeV;
-  const double mBachelor = massOf(hypothesis.species[0]);
-  const double energy = std::sqrt(dotOf(pComposite, pComposite) + (mComposite * mComposite)) + std::sqrt(dotOf(pBachelor, pBachelor) + (mBachelor * mBachelor));
-  cascade.mass = static_cast<float>(std::sqrt(std::max((energy * energy) - dotOf(pCascade, pCascade), 0.)));
-  const double pc = std::sqrt(dotOf(pCascade, pCascade));
-  if (pc > 0.) {
-    const double along = dotOf(pBachelor, pCascade) / pc;
-    cascade.qT = static_cast<float>(std::sqrt(std::max(dotOf(pBachelor, pBachelor) - (along * along), 0.)));
-  }
+  const auto values = massAndQTOf<2>({cascade.pComposite, cascade.pBachelor}, {hypotheses[hypothesis.composites[0]].massGeV, massOf(hypothesis.species[0])}, 1U);
+  cascade.mass = values.mass;
+  cascade.qT = values.qT;
 }
 
 /// Whether cascade candidate \a cascade is fitted (`SecondaryVertexCut::
@@ -946,44 +942,6 @@ void startCascade(CascadeCandidate& cascade, DecayCandidate& candidate, std::spa
     return SecondaryVertexCut::kMass;
   }
   return SecondaryVertexCut::kPassed;
-}
-
-/// Seed \a seed's legs at their helices' closest approach, from its entries
-/// in \a daughters, under its kind's \a masses (positive, negative) [GeV]:
-/// the approach, the legs' momenta there, the mass and Armenteros qT in
-/// double, as `startPair`'s; none where a leg's refit failed.
-template <DetectorLayout Det>
-void startSeed(SeedCandidate& seed, const std::array<double, 2>& masses, const DaughterSource<Det>& daughters)
-{
-  const auto entries = daughters.table->view();
-  if (entries.status[static_cast<std::uint32_t>(seed.ePositive)] != PropagationStatus::kOk || entries.status[static_cast<std::uint32_t>(seed.eNegative)] != PropagationStatus::kOk) {
-    return;
-  }
-  const std::array<DecayDaughter, 2> legs{daughterOf(daughters, static_cast<std::uint32_t>(seed.ePositive)), daughterOf(daughters, static_cast<std::uint32_t>(seed.eNegative))};
-  const auto entryOf = [](const DecayDaughter& daughter) { return decay_fit_detail::StartEntry{.state = &daughter.innermost, .surface = &daughter.surface, .propagator = &daughter.propagator}; };
-  seed.approach = decay_fit_detail::approachOf(entryOf(legs[0]), entryOf(legs[1]));
-  if (!seed.approach.found) {
-    return;
-  }
-  seed.gapZ = static_cast<float>(seed.approach.gapZ);
-  for (std::uint32_t slot = 0; slot < 2U; ++slot) {
-    const Scalar theta = legs[slot].innermost.theta();
-    seed.cotTheta[slot] = std::cos(theta) / std::sin(theta);
-  }
-  const auto& start = seed.approach.start;
-  seed.spread = startSpread(legs[0], legs[1], start);
-  seed.pPositive = momentumAt(legs[0], start);
-  seed.pNegative = momentumAt(legs[1], start);
-  const auto& a = seed.pPositive;
-  const auto& b = seed.pNegative;
-  const Vec3D total{a[0] + b[0], a[1] + b[1], a[2] + b[2]};
-  const double energy = std::sqrt(dotOf(a, a) + (masses[0] * masses[0])) + std::sqrt(dotOf(b, b) + (masses[1] * masses[1]));
-  seed.mass = static_cast<float>(std::sqrt(std::max((energy * energy) - dotOf(total, total), 0.)));
-  const double p = std::sqrt(dotOf(total, total));
-  if (p > 0.) {
-    const double along = dotOf(a, total) / p;
-    seed.qT = static_cast<float>(std::sqrt(std::max(dotOf(a, a) - (along * along), 0.)));
-  }
 }
 
 /// Whether three-body channel cuts \a channel take seed \a seed
@@ -1010,7 +968,7 @@ void startSeed(SeedCandidate& seed, const std::array<double, 2>& masses, const D
 /// Three-body candidate \a candidate's third track at its seed's start,
 /// from its entry in \a daughters, the three of \a masses [GeV]: its
 /// momentum there, the three's mass and its Armenteros qT against their
-/// momentum, in double as `startPair`'s; none where its refit failed.
+/// momentum; none where its refit failed.
 template <DetectorLayout Det>
 void startThreeBody(ThreeBodyCandidate& candidate, const std::array<double, 3>& masses, const DaughterSource<Det>& daughters)
 {
@@ -1019,21 +977,9 @@ void startThreeBody(ThreeBodyCandidate& candidate, const std::array<double, 3>& 
   }
   const auto& seed = *candidate.seed;
   candidate.pThird = momentumAt(daughterOf(daughters, static_cast<std::uint32_t>(candidate.eThird)), seed.start);
-  const std::array<const Vec3D*, 3> p{&seed.pPositive, &seed.pNegative, &candidate.pThird};
-  Vec3D total{};
-  double energy = 0.;
-  for (std::uint32_t k = 0; k < 3U; ++k) {
-    for (std::uint32_t c = 0; c < 3U; ++c) {
-      total[c] += (*p[k])[c];
-    }
-    energy += std::sqrt(dotOf(*p[k], *p[k]) + (masses[k] * masses[k]));
-  }
-  candidate.mass = static_cast<float>(std::sqrt(std::max((energy * energy) - dotOf(total, total), 0.)));
-  const double momentum = std::sqrt(dotOf(total, total));
-  if (momentum > 0.) {
-    const double along = dotOf(candidate.pThird, total) / momentum;
-    candidate.qT = static_cast<float>(std::sqrt(std::max(dotOf(candidate.pThird, candidate.pThird) - (along * along), 0.)));
-  }
+  const auto values = massAndQTOf<3>({seed.pPositive, seed.pNegative, candidate.pThird}, masses, 2U);
+  candidate.mass = values.mass;
+  candidate.qT = values.qT;
 }
 
 /// Whether three-body candidate \a candidate is fitted
@@ -1240,7 +1186,6 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
   struct SeedKind {
     Species positive = Species::kPion;
     Species negative = Species::kPion;
-    std::array<double, 2> masses{}; ///< [GeV]
     std::vector<std::uint32_t> channels;
     std::array<std::uint32_t, 2> byCharge{};
   };
@@ -1254,7 +1199,7 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
     } else {
       auto kind = std::ranges::find_if(seedKinds, [&](const SeedKind& k) { return k.positive == h.species[0] && k.negative == h.species[1]; });
       if (kind == seedKinds.end()) {
-        seedKinds.push_back({.positive = h.species[0], .negative = h.species[1], .masses = {massOf(h.species[0]), massOf(h.species[1])}, .channels = {}, .byCharge = {}});
+        seedKinds.push_back({.positive = h.species[0], .negative = h.species[1], .channels = {}, .byCharge = {}});
         kind = seedKinds.end() - 1;
       }
       if (kind->channels.size() >= 32U) {
@@ -1457,12 +1402,17 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
       seedsInSlice[rank].clear();
       for (auto at = slice.begin; at < slice.end; ++at) {
         const auto negative = groups.members[at];
+        // The pair under a species each, at its start.
+        const auto legsAs = [&](Species ofPositive, Species ofNegative) {
+          LegsAtStart legs{.group = slice.group, .positive = positive, .negative = negative, .ePositive = entryOf(positive, ofPositive), .eNegative = entryOf(negative, ofNegative), .sharedEnd = std::min(groups.end[positive], groups.end[negative])};
+          startLegs(legs, {massOf(ofPositive), massOf(ofNegative)}, daughters);
+          return legs;
+        };
         // The pair under each seed kind: kept where some channel of the kind
         // takes it (`seedCut`).
         for (std::uint32_t k = 0; k < seedKinds.size(); ++k) {
           const auto& kind = seedKinds[k];
-          SeedCandidate seed{.group = slice.group, .positive = positive, .negative = negative, .kind = k, .ePositive = entryOf(positive, kind.positive), .eNegative = entryOf(negative, kind.negative), .sharedEnd = std::min(groups.end[positive], groups.end[negative])};
-          startSeed(seed, kind.masses, daughters);
+          SeedCandidate seed{legsAs(kind.positive, kind.negative), k};
           for (std::uint32_t bit = 0; bit < kind.channels.size(); ++bit) {
             seed.channels |= seedCut(seed, cuts.channels[kind.channels[bit]]) == SecondaryVertexCut::kPassed ? 1U << bit : 0U;
           }
@@ -1475,11 +1425,7 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
         }
         for (const auto c : pairChannels) {
           const auto& hypothesis = hypotheses[c];
-          PairCandidate pair{.group = slice.group, .positive = positive, .negative = negative, .channel = c, .ePositive = entryOf(positive, hypothesis.species[0]), .eNegative = entryOf(negative, hypothesis.species[1]), .sharedEnd = std::min(groups.end[positive], groups.end[negative])};
-          DecayCandidate decay{.hypothesis = static_cast<std::uint16_t>(c), .point = -1, .entries = {}, .start = {}};
-          decay.entries.push_back(static_cast<std::uint32_t>(pair.ePositive));
-          decay.entries.push_back(static_cast<std::uint32_t>(pair.eNegative));
-          startPair(pair, decay, all, daughters, nPoints);
+          PairCandidate pair{legsAs(hypothesis.species[0], hypothesis.species[1]), c};
           if (!std::isnan(pair.mass)) {
             const auto& a = pair.pPositive;
             const auto& b = pair.pNegative;
@@ -1491,6 +1437,10 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
           if (pair.cut != SecondaryVertexCut::kPassed) {
             continue;
           }
+          DecayCandidate decay{.hypothesis = static_cast<std::uint16_t>(c), .point = -1, .entries = {}, .start = {}};
+          decay.entries.push_back(static_cast<std::uint32_t>(pair.ePositive));
+          decay.entries.push_back(static_cast<std::uint32_t>(pair.eNegative));
+          decay.start.push_back(pair.approach.start);
           const auto input = secondaryFitInput(decay, pair.group, pair.sharedEnd);
           if constexpr (Fitter::kBatched) {
             const auto bytes = fitter.workspace(input, {});
@@ -1803,7 +1753,7 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
             continue;
           }
           ThreeBodyCandidate candidate{.seed = &seed, .third = third, .channel = c, .eThird = eThird, .group = slice.group, .sharedEnd = std::min(seed.sharedEnd, groups.end[third])};
-          startThreeBody(candidate, {kind.masses[0], kind.masses[1], massOf(hypothesis.species[2])}, daughters);
+          startThreeBody(candidate, {massOf(kind.positive), massOf(kind.negative), massOf(hypothesis.species[2])}, daughters);
           if (!std::isnan(candidate.mass)) {
             const Vec3D total{seed.pPositive[0] + seed.pNegative[0] + candidate.pThird[0], seed.pPositive[1] + seed.pNegative[1] + candidate.pThird[1], seed.pPositive[2] + seed.pNegative[2] + candidate.pThird[2]};
             candidate.flight = startFlight(seed.start, seed.spread, total, groups, points, candidate.group, candidate.sharedEnd);
