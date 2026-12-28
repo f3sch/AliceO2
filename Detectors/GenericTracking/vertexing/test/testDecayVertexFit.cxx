@@ -45,6 +45,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -69,10 +70,11 @@ struct Truth {
   double phi, theta, qOverP;
 };
 
-/// \a truth's momentum vector [GeV], computed apart from the fit's.
-Vec3D vectorOf(const Truth& truth)
+/// \a truth's momentum vector [GeV] for a charge of \a absCharge [e], computed
+/// apart from the fit's.
+Vec3D vectorOf(const Truth& truth, double absCharge = 1.)
 {
-  const double p = 1. / std::abs(truth.qOverP);
+  const double p = absCharge / std::abs(truth.qOverP);
   return {p * std::cos(truth.phi) * std::sin(truth.theta), p * std::sin(truth.phi) * std::sin(truth.theta), p * std::cos(truth.theta)};
 }
 
@@ -84,17 +86,27 @@ Truth truthOf(const Vec3D& v, double charge)
 }
 const std::array<Truth, 3> kDaughters{Truth{.phi = 0.3, .theta = 1.2, .qOverP = 2.}, Truth{.phi = -0.4, .theta = 1.6, .qOverP = -1.25}, Truth{.phi = 0.1, .theta = 1.4, .qOverP = -0.8}};
 
+/// \a truth's state at \a vertex and its plane there (`beamLinePlane`).
+struct VertexState {
+  BoundTrackState state;
+  TrackingSurface plane;
+};
+
+VertexState stateAt(const Truth& truth, const Vec3D& vertex)
+{
+  VertexState at{.state = {}, .plane = beamLinePlane(static_cast<Scalar>(vertex[0]), static_cast<Scalar>(vertex[1]), static_cast<Scalar>(truth.phi))};
+  at.state.par[kLoc1] = static_cast<Scalar>(vertex[2]);
+  at.state.par[kPhi] = static_cast<Scalar>(truth.phi);
+  at.state.par[kTheta] = static_cast<Scalar>(truth.theta);
+  at.state.par[kQOverP] = static_cast<Scalar>(truth.qOverP);
+  return at;
+}
+
 /// A daughter of \a truth from kVertex, exact on a plane 3 cm downstream, its
 /// covariance kSigmas's.
 DecayDaughter daughterOf(const Truth& truth, const Propagator& prop, const Vec3D& vertex = kVertex)
 {
-  const auto start = beamLinePlane(static_cast<Scalar>(vertex[0]), static_cast<Scalar>(vertex[1]), static_cast<Scalar>(truth.phi));
-  BoundTrackState state;
-  state.par[kLoc0] = 0.F;
-  state.par[kLoc1] = static_cast<Scalar>(vertex[2]);
-  state.par[kPhi] = static_cast<Scalar>(truth.phi);
-  state.par[kTheta] = static_cast<Scalar>(truth.theta);
-  state.par[kQOverP] = static_cast<Scalar>(truth.qOverP);
+  const auto [state, start] = stateAt(truth, vertex);
   auto target = beamLinePlane(static_cast<Scalar>(vertex[0] + (3. * std::cos(truth.phi))), static_cast<Scalar>(vertex[1] + (3. * std::sin(truth.phi))), static_cast<Scalar>(truth.phi));
   target.origin[2] = static_cast<Scalar>(vertex[2]);
   target.id = 1;
@@ -151,15 +163,20 @@ std::array<Truth, 2> pionPair()
   return {truthOf(p1, 1.), truthOf(p2, -1.)};
 }
 
+/// \a state smeared by its covariance's diagonal, drawn from \a random.
+void smear(BoundTrackState& state, boost::random::mt19937& random, boost::random::normal_distribution<double>& gauss)
+{
+  for (std::uint32_t k = 0; k < 5; ++k) {
+    state.par[k] += static_cast<Scalar>(gauss(random) * std::sqrt(static_cast<double>(state.covAt(k, k))));
+  }
+}
+
 /// \a states smeared by their covariances' diagonals, drawn from \a random.
 std::vector<DecayDaughter> smeared(std::vector<DecayDaughter> states, boost::random::mt19937& random, boost::random::normal_distribution<double>& gauss)
 {
   for (auto& daughter : states) {
-    if (daughter.unmeasured) {
-      continue;
-    }
-    for (std::uint32_t k = 0; k < 5; ++k) {
-      daughter.innermost.par[k] += static_cast<Scalar>(gauss(random) * std::sqrt(static_cast<double>(daughter.innermost.covAt(k, k))));
+    if (!daughter.unmeasured) {
+      smear(daughter.innermost, random, gauss);
     }
   }
   return states;
@@ -172,6 +189,24 @@ std::vector<DecayDaughter> smeared(std::vector<DecayDaughter> states, std::uint3
   boost::random::mt19937 random{seed};
   boost::random::normal_distribution<double> gauss;
   return smeared(std::move(states), random, gauss);
+}
+
+/// The largest |value| of the equations of \a constraints, \a equations of
+/// them, at the solution of \a fit: two pions, the first positive, the second
+/// negative, from one vertex.
+double constraintResidual(const DecayConstraints& constraints, const DecayVertexFitResult& fit, std::uint32_t equations)
+{
+  using namespace decay_fit_detail;
+  std::array<double, kMaxHardRows> values{};
+  std::array<double, static_cast<std::size_t>(kMaxHardRows) * kLargestDecayShape.parameters()> unused{};
+  EquationWriter out{.values = values.data(), .rows = unused.data(), .stride = kLargestDecayShape.parameters(), .width = 3 + (3 * fit.momenta.size()), .capacity = kMaxHardRows};
+  BOOST_REQUIRE(evaluateConstraints(constraints, DecayTopology{}, std::vector{fit.vertex}, fit.momenta, Vec2D{kPion, kPion}, Vec2D{1., -1.}, out));
+  BOOST_REQUIRE(out.written == equations);
+  double largest = 0.;
+  for (std::uint32_t j = 0; j < out.written; ++j) {
+    largest = std::max(largest, std::abs(values[j]));
+  }
+  return largest;
 }
 
 } // namespace
@@ -192,9 +227,9 @@ BOOST_AUTO_TEST_CASE(ConstrainedFitsHoldTheirConstraints)
   boost::random::mt19937 random{777U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 1000;
-  const Vec2D masses{kPion, kPion};
   for (const std::int32_t set : {1, 2, 3}) {
     const DecayConstraints constraints{.mass = (set & 1) != 0, .massGeV = kMass, .production = (set & 2) != 0, .point = kPoint, .compositeMasses = {}, .resonances = {}, .collinearPairs = {}};
+    const std::uint32_t equations = constraints.mass ? 1U : 0U; // the point is a term of the chi2, not an equation
     {
       std::array<std::vector<double>, 3> pulls{};
       double chi2 = 0.;
@@ -214,13 +249,7 @@ BOOST_AUTO_TEST_CASE(ConstrainedFitsHoldTheirConstraints)
           pulls[k].push_back(pull);
         }
         chi2 += fit.chi2;
-        std::array<double, decay_fit_detail::kMaxHardRows> values{};
-        std::array<double, static_cast<std::size_t>(decay_fit_detail::kMaxHardRows) * kLargestDecayShape.parameters()> unused{};
-        decay_fit_detail::EquationWriter out{.values = values.data(), .rows = unused.data(), .stride = kLargestDecayShape.parameters(), .width = 3 + (3 * fit.momenta.size()), .capacity = decay_fit_detail::kMaxHardRows};
-        BOOST_REQUIRE(decay_fit_detail::evaluateConstraints(constraints, DecayTopology{}, std::vector{fit.vertex}, fit.momenta, masses, Vec2D{1., -1.}, out));
-        for (std::uint32_t j = 0; j < out.written; ++j) {
-          worst = std::max(worst, std::abs(values[j]));
-        }
+        worst = std::max(worst, constraintResidual(constraints, fit, equations));
       }
       BOOST_TEST_MESSAGE("constraints " << set << " states" << ": fitted " << fitted << ", chi2 mean " << chi2 / fitted << " at ndf " << ndf << ", largest constraint residual " << worst);
       BOOST_TEST(fitted >= kTrials - 5);
@@ -256,16 +285,6 @@ BOOST_AUTO_TEST_CASE(ACollinearPairIsHeldParallel)
   }
   DecayConstraints constraints;
   constraints.collinearPairs.push_back({0, 1});
-  const Vec2D masses{kPion, kPion};
-  // The constraint's equations at a fit's solution, the largest |value|.
-  const auto residual = [&](const DecayVertexFitResult& fit) {
-    std::array<double, decay_fit_detail::kMaxHardRows> values{};
-    std::array<double, static_cast<std::size_t>(decay_fit_detail::kMaxHardRows) * kLargestDecayShape.parameters()> unused{};
-    decay_fit_detail::EquationWriter out{.values = values.data(), .rows = unused.data(), .stride = kLargestDecayShape.parameters(), .width = 3 + (3 * fit.momenta.size()), .capacity = decay_fit_detail::kMaxHardRows};
-    BOOST_REQUIRE(decay_fit_detail::evaluateConstraints(constraints, DecayTopology{}, std::vector{fit.vertex}, fit.momenta, masses, Vec2D{1., -1.}, out));
-    BOOST_REQUIRE(out.written == 2U);
-    return std::max(std::abs(values[0]), std::abs(values[1]));
-  };
   // Whether the covariance has the held pair's rank: the variance of each
   // held difference (phi, theta: parameters 3 and 6, 4 and 7) below 1e-6 of
   // either angle's, and the free parameters' block (0-5 and 8) positive
@@ -305,14 +324,14 @@ BOOST_AUTO_TEST_CASE(ACollinearPairIsHeldParallel)
     for (std::uint32_t k = 0; k < 3; ++k) {
       BOOST_TEST(std::abs(fit.vertex[k] - kVertex[k]) < 1e-4); // the states are floats; along the flight their rounding over the curvatures
     }
-    BOOST_TEST(residual(fit) < 1e-9);
+    BOOST_TEST(constraintResidual(constraints, fit, 2U) < 1e-9);
   }
   boost::random::mt19937 random{4242U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 1000;
-  // The common direction at the vertex: the vertex's pull along it is the
-  // one the constraint fixes.
-  const Vec3D along{std::cos(pair[0].phi) * std::sin(pair[0].theta), std::sin(pair[0].phi) * std::sin(pair[0].theta), std::cos(pair[0].theta)};
+  // Along the common direction at the vertex: the vertex's pull along it is
+  // the one the constraint fixes.
+  const auto along = vectorOf(pair[0]);
   std::array<std::vector<double>, 4> pulls{};
   double chi2 = 0.;
   double worst = 0.;
@@ -327,7 +346,7 @@ BOOST_AUTO_TEST_CASE(ACollinearPairIsHeldParallel)
     ++fitted;
     BOOST_TEST(fit.ndf == 3);
     definite += heldRank(fit) ? 1 : 0;
-    worst = std::max(worst, residual(fit));
+    worst = std::max(worst, constraintResidual(constraints, fit, 2U));
     chi2 += fit.chi2;
     for (std::uint32_t k = 0; k < 3; ++k) {
       pulls[k].push_back((fit.vertex[k] - kVertex[k]) / std::sqrt(fit.covarianceAt(k, k)));
@@ -432,13 +451,7 @@ BOOST_AUTO_TEST_CASE(ACascadeFitsAsOneTree)
   const Truth xiTruth{.phi = phiOf(xi), .theta = thetaOf(xi), .qOverP = -1. / xiP};
   Propagator xiProp = prop;
   xiProp.massGeV = 1.32171F;
-  const auto at = beamLinePlane(static_cast<Scalar>(kVertex[0]), static_cast<Scalar>(kVertex[1]), static_cast<Scalar>(xiTruth.phi));
-  BoundTrackState xiState;
-  xiState.par[kLoc0] = 0.F;
-  xiState.par[kLoc1] = static_cast<Scalar>(kVertex[2]);
-  xiState.par[kPhi] = static_cast<Scalar>(xiTruth.phi);
-  xiState.par[kTheta] = static_cast<Scalar>(xiTruth.theta);
-  xiState.par[kQOverP] = static_cast<Scalar>(xiTruth.qOverP);
+  const auto [xiState, at] = stateAt(xiTruth, kVertex);
   const auto planeBefore = [&](double distance, std::int32_t id) {
     auto plane = beamLinePlane(static_cast<Scalar>(kVertex[0] - (distance * std::cos(xiTruth.phi))), static_cast<Scalar>(kVertex[1] - (distance * std::sin(xiTruth.phi))), static_cast<Scalar>(xiTruth.phi));
     plane.id = static_cast<SensorID>(id);
@@ -615,13 +628,7 @@ BOOST_AUTO_TEST_CASE(AChargedCompositeLinksOnItsHelix)
   const Truth xiAtRoot{.phi = 0.2, .theta = 1.3, .qOverP = -1. / 1.2};
   Propagator xiProp = prop;
   xiProp.massGeV = 1.32171F;
-  const auto start = beamLinePlane(static_cast<Scalar>(kVertex[0]), static_cast<Scalar>(kVertex[1]), static_cast<Scalar>(xiAtRoot.phi));
-  BoundTrackState xiState;
-  xiState.par[kLoc0] = 0.F;
-  xiState.par[kLoc1] = static_cast<Scalar>(kVertex[2]);
-  xiState.par[kPhi] = static_cast<Scalar>(xiAtRoot.phi);
-  xiState.par[kTheta] = static_cast<Scalar>(xiAtRoot.theta);
-  xiState.par[kQOverP] = static_cast<Scalar>(xiAtRoot.qOverP);
+  const auto [xiState, start] = stateAt(xiAtRoot, kVertex);
   const Scalar onOrigin[3]{static_cast<Scalar>(kVertex[0] + (2. * std::cos(xiAtRoot.phi))), static_cast<Scalar>(kVertex[1] + (2. * std::sin(xiAtRoot.phi))), 0.F};
   const TrackingSurface on = radialPlane(onOrigin, static_cast<Scalar>(std::sin(xiAtRoot.phi)), static_cast<Scalar>(std::cos(xiAtRoot.phi)));
   SolenoidJacobian jacobian;
@@ -710,11 +717,11 @@ BOOST_AUTO_TEST_CASE(ElectronMixturesSumOverTheirComponents)
   double energy = 0.;
   Vec3D total{};
   for (const auto& truth : pair) {
-    const double p = 1. / std::abs(truth.qOverP);
-    energy += std::hypot(p, 0.000511);
-    total[0] += p * std::cos(truth.phi) * std::sin(truth.theta);
-    total[1] += p * std::sin(truth.phi) * std::sin(truth.theta);
-    total[2] += p * std::cos(truth.theta);
+    energy += std::hypot(1. / truth.qOverP, 0.000511);
+    const auto v = vectorOf(truth);
+    for (std::size_t c = 0; c < 3; ++c) {
+      total[c] += v[c];
+    }
   }
   const DecayConstraints massOfPair{.mass = true, .massGeV = std::sqrt((energy * energy) - (total[0] * total[0]) - (total[1] * total[1]) - (total[2] * total[2])), .compositeMasses = {}, .resonances = {}, .collinearPairs = {}};
   for (auto& daughter : exactStates) {
@@ -828,6 +835,12 @@ BOOST_AUTO_TEST_CASE(AnUnseenNeutrinoIsFittedFromItsMotherMassAndPoint)
     all.push_back(unseen);
     return fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{all}, UniformMaterial{}, constraints);
   };
+  // How far a fit's neutrino momentum is from the true one [GeV].
+  const auto offNeutrino = [&](const DecayVertexFitResult& fit) {
+    const auto& q = fit.momenta[2];
+    const auto v = vectorOf(Truth{.phi = q[0], .theta = q[1], .qOverP = q[2]});
+    return std::hypot(v[0] - neutrino[0], v[1] - neutrino[1], v[2] - neutrino[2]);
+  };
   // exact: one branch gives the neutrino back
   {
     const auto free = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{visible}, UniformMaterial{});
@@ -838,10 +851,7 @@ BOOST_AUTO_TEST_CASE(AnUnseenNeutrinoIsFittedFromItsMotherMassAndPoint)
     for (const auto& start : starts) {
       const auto fit = fitFrom(visible, start);
       if (fit.status == VertexFitStatus::kOk) {
-        const auto& q = fit.momenta[2];
-        const double p = 1. / q[2];
-        const Vec3D v{p * std::cos(q[0]) * std::sin(q[1]), p * std::sin(q[0]) * std::sin(q[1]), p * std::cos(q[1])};
-        best = std::min(best, std::hypot(v[0] - neutrino[0], v[1] - neutrino[1], v[2] - neutrino[2]));
+        best = std::min(best, offNeutrino(fit));
       }
     }
     BOOST_TEST_MESSAGE("unseen neutrino, exact: nearest branch off by " << best << " GeV");
@@ -869,9 +879,7 @@ BOOST_AUTO_TEST_CASE(AnUnseenNeutrinoIsFittedFromItsMotherMassAndPoint)
       if (fit.status != VertexFitStatus::kOk) {
         continue;
       }
-      const auto& q = fit.momenta[2];
-      const double p = 1. / q[2];
-      const double off = std::hypot((p * std::cos(q[0]) * std::sin(q[1])) - neutrino[0], (p * std::sin(q[0]) * std::sin(q[1])) - neutrino[1], (p * std::cos(q[1])) - neutrino[2]);
+      const double off = offNeutrino(fit);
       if (off < best) {
         best = off;
         nearest = fit;
@@ -913,11 +921,10 @@ BOOST_AUTO_TEST_CASE(AResonanceMassIsSoft)
   const Truth kaon{.phi = 0.2, .theta = 1.3, .qOverP = -1. / 0.9};
   const double phiPi = 0.55;
   const double thetaPi = 1.2;
-  const auto unit = [](double phi, double theta) { return Vec3D{std::cos(phi) * std::sin(theta), std::sin(phi) * std::sin(theta), std::cos(theta)}; };
-  const auto k = unit(kaon.phi, kaon.theta);
+  const auto k = vectorOf({.phi = kaon.phi, .theta = kaon.theta, .qOverP = 1.});
   const double pk = 1. / std::abs(kaon.qOverP);
   const double ek = std::hypot(pk, kKaon);
-  const auto u = unit(phiPi, thetaPi);
+  const auto u = vectorOf({.phi = phiPi, .theta = thetaPi, .qOverP = 1.});
   const double cosine = dotOf(k, u);
   // M^2 = mK^2 + mpi^2 + 2 (ek epi - pk p cos): bisect p
   double low = 1e-3;
@@ -987,11 +994,11 @@ BOOST_AUTO_TEST_CASE(ADoublyChargedDaughterHasItsMomentum)
   double energy = 0.;
   Vec3D total{};
   for (const auto& [truth, mass, charge] : {std::tuple{helium, kHelium3, 2.}, std::tuple{pion, kPion, 1.}}) {
-    const double p = charge / std::abs(truth.qOverP);
-    energy += std::hypot(p, mass);
-    total[0] += p * std::cos(truth.phi) * std::sin(truth.theta);
-    total[1] += p * std::sin(truth.phi) * std::sin(truth.theta);
-    total[2] += p * std::cos(truth.theta);
+    energy += std::hypot(charge / truth.qOverP, mass);
+    const auto v = vectorOf(truth, charge);
+    for (std::size_t c = 0; c < 3; ++c) {
+      total[c] += v[c];
+    }
   }
   const double massMother = std::sqrt((energy * energy) - (total[0] * total[0]) - (total[1] * total[1]) - (total[2] * total[2]));
   Propagator heliumProp = prop;
@@ -1011,11 +1018,11 @@ BOOST_AUTO_TEST_CASE(ADoublyChargedDaughterHasItsMomentum)
     Vec3D sum{};
     for (std::uint32_t i = 0; i < 2; ++i) {
       const auto& q = fit.momenta[i];
-      const double p = std::abs(fit.charges[i]) / std::abs(q[2]);
-      e += std::hypot(p, exactStates[i].mass);
-      sum[0] += p * std::cos(q[0]) * std::sin(q[1]);
-      sum[1] += p * std::sin(q[0]) * std::sin(q[1]);
-      sum[2] += p * std::cos(q[1]);
+      e += std::hypot(fit.charges[i] / q[2], exactStates[i].mass);
+      const auto v = vectorOf(Truth{.phi = q[0], .theta = q[1], .qOverP = q[2]}, std::abs(fit.charges[i]));
+      for (std::size_t c = 0; c < 3; ++c) {
+        sum[c] += v[c];
+      }
     }
     const double mass = std::sqrt((e * e) - (sum[0] * sum[0]) - (sum[1] * sum[1]) - (sum[2] * sum[2]));
     BOOST_TEST_MESSAGE("doubly charged: mass " << mass << " against " << massMother);
@@ -1182,9 +1189,7 @@ BOOST_AUTO_TEST_CASE(APrimaryVertexHasUnitPullsAndDropsATrack)
   for (std::int32_t trial = 0; trial < kTrials; ++trial) {
     auto tracks = exact;
     for (auto& track : tracks) {
-      for (std::uint32_t k = 0; k < 5; ++k) {
-        track.innermost.par[k] += static_cast<Scalar>(gauss(random) * std::sqrt(static_cast<double>(track.innermost.covAt(k, k))));
-      }
+      smear(track.innermost, random, gauss);
     }
     MeasuredPoint prior;
     for (std::uint32_t k = 0; k < 3; ++k) {
@@ -1451,12 +1456,7 @@ BOOST_AUTO_TEST_CASE(TheFitsCrossingIsThePropagatorsOne)
   };
   for (const Truth& truth : {Truth{.phi = 0.3, .theta = 1.2, .qOverP = 1. / 0.3}, Truth{.phi = -0.4, .theta = 1.9, .qOverP = -1.}, Truth{.phi = 2.5, .theta = 0.6, .qOverP = 0.2}}) {
     const Vec3D vertex{0.2, -0.1, 0.4};
-    const auto start = beamLinePlane(static_cast<Scalar>(vertex[0]), static_cast<Scalar>(vertex[1]), static_cast<Scalar>(truth.phi));
-    BoundTrackState state;
-    state.par[kLoc1] = static_cast<Scalar>(vertex[2]);
-    state.par[kPhi] = static_cast<Scalar>(truth.phi);
-    state.par[kTheta] = static_cast<Scalar>(truth.theta);
-    state.par[kQOverP] = static_cast<Scalar>(truth.qOverP);
+    const auto [state, start] = stateAt(truth, vertex);
     const std::array<double, 6> free{vertex[0], vertex[1], vertex[2], static_cast<double>(state.phi()), static_cast<double>(state.theta()), static_cast<double>(state.qOverP())};
     // along the beam, 2 cm out along the direction; across it, 3 cm downstream
     auto along = beamLinePlane(static_cast<Scalar>(vertex[0] + (2. * std::cos(truth.phi))), static_cast<Scalar>(vertex[1] + (2. * std::sin(truth.phi))), static_cast<Scalar>(truth.phi));
