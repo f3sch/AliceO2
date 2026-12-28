@@ -1988,15 +1988,11 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
       }
     }
   }
+  // Every lacking cluster free: `kWhyFree` + the FunnelStage the chain was lost at.
   enum Why : std::uint8_t { kWhyBelowFloor,
                             kWhyTaken,
-                            kWhyFreeTracklets,
-                            kWhyFreeTriplets,
-                            kWhyFreeNeighbours,
-                            kWhyFreeRoads,
-                            kWhyFreeFit,
-                            kWhyFreeTrackSelection,
-                            kWhyFreeLater,
+                            kWhyFree,
+                            kWhyFreeLater = kWhyFree + static_cast<std::uint8_t>(FunnelStage::kFound),
                             kWhys };
   constexpr std::array<const char*, kWhys> kWhyNames{"below the iteration's floors", "a lacking cluster taken by another track", "free, chain lost at tracklets", "free, at triplets", "free, at neighbours", "free, at roads", "free, at the road fit", "free, in the selection", "free, not in the funnel"};
   std::array<std::uint64_t, kWhys> whys{};
@@ -2125,32 +2121,16 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
     const auto settings = workflow::iterationSettings(param, iteration);
     const double fullFloor = nLayers < settings.minPtGeVByClusters.size() ? settings.minPtGeVByClusters[nLayers] : 0.;
     const auto survived = funnel != nullptr ? funnel->stages(id, iteration) : std::nullopt;
-    Why why = kWhyFreeLater;
+    std::size_t why = kWhyFreeLater;
     if (static_cast<double>(particle.pt) < std::max(settings.windows.minPtGeV, fullFloor)) {
       why = kWhyBelowFloor;
     } else if (anyTaken) {
       why = kWhyTaken;
     } else if (survived.has_value()) {
-      switch (firstLoss(survived->longest, nLayers, false)) {
-        case FunnelStage::kTracklets:
-          why = kWhyFreeTracklets;
-          addLostPairs(*survived, trackletLostPairs, trackletLostNone);
-          break;
-        case FunnelStage::kTriplets:
-          why = kWhyFreeTriplets;
-          break;
-        case FunnelStage::kNeighbours:
-          why = kWhyFreeNeighbours;
-          break;
-        case FunnelStage::kRoads:
-          why = kWhyFreeRoads;
-          break;
-        case FunnelStage::kFit:
-          why = kWhyFreeFit;
-          break;
-        default:
-          why = kWhyFreeTrackSelection;
-          break;
+      const auto lostAt = firstLoss(survived->longest, nLayers, false);
+      why = kWhyFree + static_cast<std::size_t>(lostAt);
+      if (lostAt == FunnelStage::kTracklets) {
+        addLostPairs(*survived, trackletLostPairs, trackletLostNone);
       }
     }
     ++whys[why];
@@ -2551,14 +2531,9 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
   // The particles, per set: findable or not, found, cloned; by pT,
   // cot(theta), kind of layers and longest run; the missed by the first stage
   // of the first iteration without a chain of the minimum of their own.
-  enum Loss : std::uint8_t { kTracklets,
-                             kTriplets,
-                             kNeighbours,
-                             kRoads,
-                             kFit,
-                             kTrackSelectionOwnFake,
-                             kTrackSelectionOtherFake,
-                             kTrackSelectionElse,
+  // Those lost in the selection to a fake come after the stages.
+  enum Loss : std::uint8_t { kToOwnFake = kFunnelStages,
+                             kToOtherFake,
                              kLosses };
   struct SetTally {
     explicit SetTally(const VertexConstraint& beamSpot) : byOriginZ{beamSpot} {}
@@ -2635,33 +2610,19 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
     if (!survived.has_value()) {
       continue;
     }
-    Loss loss = kTrackSelectionElse;
-    switch (firstLoss(survived->longest, minLayers, false)) {
-      case FunnelStage::kTracklets:
-        loss = kTracklets;
-        addLostPairs(*survived, set.trackletLossPairs, set.trackletLossNone);
-        set.byOriginZ.addTrackletLoss(particle.originZ);
-        break;
-      case FunnelStage::kTriplets:
-        loss = kTriplets;
-        break;
-      case FunnelStage::kNeighbours:
-        loss = kNeighbours;
-        break;
-      case FunnelStage::kRoads:
-        loss = kRoads;
-        set.lostAtRoadsRaised += survived->roadLoss == RoadLoss::kRaised || survived->roadLoss == RoadLoss::kRaisedBelow || survived->roadLoss == RoadLoss::kRaisedUnlinked ? 1U : 0U;
-        break;
-      case FunnelStage::kFit:
-        loss = kFit;
-        break;
-      default:
-        if (heldByOwnFake.contains(id)) {
-          loss = kTrackSelectionOwnFake;
-        } else if (heldByOtherFake.contains(id)) {
-          loss = kTrackSelectionOtherFake;
-        }
-        break;
+    const auto lostAt = firstLoss(survived->longest, minLayers, false);
+    auto loss = static_cast<std::size_t>(lostAt);
+    if (lostAt == FunnelStage::kTracklets) {
+      addLostPairs(*survived, set.trackletLossPairs, set.trackletLossNone);
+      set.byOriginZ.addTrackletLoss(particle.originZ);
+    } else if (lostAt == FunnelStage::kRoads) {
+      set.lostAtRoadsRaised += survived->roadLoss == RoadLoss::kRaised || survived->roadLoss == RoadLoss::kRaisedBelow || survived->roadLoss == RoadLoss::kRaisedUnlinked ? 1U : 0U;
+    } else if (lostAt == FunnelStage::kTrackSelection) {
+      if (heldByOwnFake.contains(id)) {
+        loss = kToOwnFake;
+      } else if (heldByOtherFake.contains(id)) {
+        loss = kToOtherFake;
+      }
     }
     ++set.losses[loss];
   }
@@ -2780,13 +2741,8 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
   // A split -- the clone inside or beyond the first -- by the first stage of
   // the first iteration whose longest surviving chain of the particle is
   // shorter than the two tracks together: there the particle's chain broke.
-  enum Split : std::uint8_t { kSplitTracklets,
-                              kSplitTriplets,
-                              kSplitNeighbours,
-                              kSplitRoads,
-                              kSplitFit,
-                              kSplitElse,
-                              kSplitBelowFirst,
+  // Those without such a stage come after the stages.
+  enum Split : std::uint8_t { kSplitBelowFirst = kFunnelStages,
                               kSplitNotFindable,
                               kSplits };
   std::array<std::uint64_t, kSplits> splits{};
@@ -2836,33 +2792,18 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
         const auto need = tracks.layerRows(a, scratch) + tracks.layerRows(b, scratch);
         const auto stage = funnel != nullptr ? funnel->stages(id, 0U) : std::nullopt;
         const auto splitParticle = particles.find(id);
-        Split split = kSplitElse;
-        if (splitParticle == particles.end() || !splitParticle->second.findable || !stage.has_value()) {
-          split = kSplitNotFindable;
-        } else if (static_cast<double>(splitParticle->second.pt) < first.windows.minPtGeV) {
+        std::size_t split = kSplitNotFindable;
+        if (splitParticle != particles.end() && splitParticle->second.findable && stage.has_value()) {
           // The first iteration's windows admit a softer particle's short
           // fragment; the iteration it belongs to then finds the rest.
-          split = kSplitBelowFirst;
-        } else {
-          switch (firstLoss(stage->longest, need, false)) {
-            case FunnelStage::kTracklets:
-              split = kSplitTracklets;
+          if (static_cast<double>(splitParticle->second.pt) < first.windows.minPtGeV) {
+            split = kSplitBelowFirst;
+          } else {
+            const auto brokeAt = firstLoss(stage->longest, need, false);
+            split = static_cast<std::size_t>(brokeAt);
+            if (brokeAt == FunnelStage::kTracklets) {
               addLostPairs(*stage, splitLostPairs, splitLostNone);
-              break;
-            case FunnelStage::kTriplets:
-              split = kSplitTriplets;
-              break;
-            case FunnelStage::kNeighbours:
-              split = kSplitNeighbours;
-              break;
-            case FunnelStage::kRoads:
-              split = kSplitRoads;
-              break;
-            case FunnelStage::kFit:
-              split = kSplitFit;
-              break;
-            default:
-              break;
+            }
           }
         }
         ++splits[split];
@@ -2886,11 +2827,12 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
     }
   }
   LOGP(info, "  clones by their clusters:{}", cloneCounts);
+  const auto at = [](const auto& tally, FunnelStage stage) { return tally[static_cast<std::size_t>(stage)]; };
   LOGP(info,
        "  split clones (inside or beyond the first), by the first stage of the first iteration whose longest chain of the particle is "
        "shorter than both tracks together: tracklets {}, triplets {}, neighbours {}, roads {}, road fit {}, none {}; "
        "below the first iteration's pT_min {}; not findable {}",
-       splits[kSplitTracklets], splits[kSplitTriplets], splits[kSplitNeighbours], splits[kSplitRoads], splits[kSplitFit], splits[kSplitElse], splits[kSplitBelowFirst], splits[kSplitNotFindable]);
+       at(splits, FunnelStage::kTracklets), at(splits, FunnelStage::kTriplets), at(splits, FunnelStage::kNeighbours), at(splits, FunnelStage::kRoads), at(splits, FunnelStage::kFit), at(splits, FunnelStage::kTrackSelection), splits[kSplitBelowFirst], splits[kSplitNotFindable]);
   LOGP(info, "    the tracklet splits' consecutive pairs' links the first iteration took and did not keep, by the furthest test:{}", describeLostPairs(splitLostPairs, splitLostNone));
   for (std::size_t index = 0; index < sets.size(); ++index) {
     const auto& set = sets[index];
@@ -2900,7 +2842,7 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
          "  missed {} above the first iteration's pT_min {} ({:.2f}% of their findable): the first stage without a chain of {} clusters "
          "entirely theirs -- tracklets {}, triplets {}, neighbours {}, roads {} ({} raised by another's predecessor), fit {}; lost in the "
          "selection to a fake of their own {}, to another's fake {}, otherwise {}; missed below it {}",
-         kSetNames[index], missed, percent(missed, set.findableAboveFirst), minLayers, losses[kTracklets], losses[kTriplets], losses[kNeighbours], losses[kRoads], set.lostAtRoadsRaised, losses[kFit], losses[kTrackSelectionOwnFake], losses[kTrackSelectionOtherFake], losses[kTrackSelectionElse], set.missedBelowFirst);
+         kSetNames[index], missed, percent(missed, set.findableAboveFirst), minLayers, at(losses, FunnelStage::kTracklets), at(losses, FunnelStage::kTriplets), at(losses, FunnelStage::kNeighbours), at(losses, FunnelStage::kRoads), set.lostAtRoadsRaised, at(losses, FunnelStage::kFit), losses[kToOwnFake], losses[kToOtherFake], at(losses, FunnelStage::kTrackSelection), set.missedBelowFirst);
     LOGP(info, "    the tracklet losses' adjacent-layer pairs of their own the first iteration did not keep, by the first test:{}", describeLostPairs(set.trackletLossPairs, set.trackletLossNone));
     set.byOriginZ.report(kSetNames[index]);
   }
