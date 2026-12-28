@@ -57,9 +57,8 @@
 #define GTRK_VERTEXING_SECONDARYVERTEXING_H_
 
 #include "GenericTracking/Base/Species.h"
-#include "GenericTracking/Tracking/BeamConstraint.h"
 #include "GenericTracking/Tracking/Definitions.h"
-#include "GenericTracking/Tracking/HypothesisRefit.h"
+#include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/Parallel.h"
 #include "GenericTracking/Tracking/StageOutput.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
@@ -1039,22 +1038,13 @@ void startThreeBody(ThreeBodyCandidate& candidate, const std::array<double, 3>& 
   return SecondaryVertexCut::kPassed;
 }
 
-/// The leaves of \a candidate, fitted into \a result (converged), whose
-/// first measurement lies behind their vertex in the fit (`planeAhead`: the
-/// fit carried them forward to it); a decay's own lie before it.
+/// \a candidate's leaves, fitted into \a result (converged), whose first
+/// measurement lies behind their vertex.
 template <DetectorLayout Det>
 [[nodiscard]] std::int32_t leavesAhead(const DecayCandidate& candidate, std::span<const DecayHypothesis> hypotheses, const DaughterSource<Det>& source, const DecayCandidateResult& result)
 {
-  const auto tree = expandHypothesis(hypotheses, candidate.hypothesis);
   const auto daughters = candidateDaughters(candidate, source);
-  std::int32_t ahead = 0;
-  for (std::uint32_t i = 0; i < daughters.size(); ++i) {
-    const auto& vertex = result.fit.vertices[static_cast<std::uint32_t>(tree.topology.vertexOfDaughter(i))];
-    const auto& daughter = daughters[i];
-    const auto plane = perigeePlaneOf(daughter.propagator, daughter.innermost, daughter.surface, static_cast<Scalar>(vertex[0]), static_cast<Scalar>(vertex[1]));
-    ahead += detail::hypothesis::planeAhead(daughter.innermost, daughter.surface, plane) ? 1 : 0;
-  }
-  return ahead;
+  return leavesAhead({daughters.data(), daughters.size()}, expandHypothesis(hypotheses, candidate.hypothesis).topology, result.fit);
 }
 
 /// The secondary vertexing's fits' arrays on the host (SecondaryVertexFit.h's
