@@ -149,7 +149,7 @@ class FollowAnatomy
     // The follow as the iteration ran it, on the mask as the follow read it:
     // the tracker's copy, taken with the starting states.
     std::vector<std::uint8_t> used(iteration.followUsed.begin(), iteration.followUsed.end());
-    withFollowStage(iteration, parameters, frame, geometry, propagator, used.data(), mWidths.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) { replay(stage, used, iteration, parameters, frame, geometry, material, propagator); });
+    withFollow(iteration, parameters, frame, geometry, propagator, used.data(), mWidths.data(), mCells.view(), iteration.trackOffset, [&](const auto& refollow) { replay(refollow, used, iteration, parameters, frame, geometry, material, propagator); });
   }
 
   /// Why the directions of the correct roads ended (`--follow-stops`): per
@@ -182,9 +182,9 @@ class FollowAnatomy
     const std::vector<std::uint8_t>* used = nullptr;
   };
 
-  /// The iteration's follow again, through its \a stage reading \a used.
-  template <typename Stage, typename Observation>
-  void replay(const Stage& stage, const std::vector<std::uint8_t>& used, const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
+  /// The iteration's follow again, by \a refollow (`withFollow`) reading \a used.
+  template <typename Refollow, typename Observation>
+  void replay(const Refollow& refollow, const std::vector<std::uint8_t>& used, const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Material& material, const Propagator& propagator)
   {
     const auto view = std::as_const(*iteration.tracks).view();
     const auto trackCount = static_cast<std::uint32_t>(std::min(iteration.followKept.size(), iteration.proposals.size()));
@@ -198,18 +198,15 @@ class FollowAnatomy
       // The track's selected record, which the follow started from.
       const auto record = iteration.followKept[i];
       const std::uint32_t before = iteration.followStartCount[record];
-      ClusterList<kMaxClusters> road;
-      std::ranges::fill(road.index, ClusterList<kMaxClusters>::kNoCluster);
-      for (std::uint32_t at = 0; at < before; ++at) {
-        road.index[at] = view.clusters[track].index[kept.inwardCount + at];
-      }
-      const auto particle = goodParticle(mTruth->rows, std::span<const std::uint32_t>{road.index, before});
+      const std::span<const std::uint32_t> roadRows{view.clusters[track].index + kept.inwardCount, before};
+      const auto particle = goodParticle(mTruth->rows, roadRows);
       if (particle == kNoTrackParticle) {
         continue;
       }
       FollowWalk inward;
       FollowWalk outward;
-      const auto proposal = recordFollow(stage, iteration.followStartInner[record], iteration.followStart[record], inwardStartOf(propagator, parameters, geometry, frame, iteration.followStartInner[record], road.index[0]), road, before, inward, outward);
+      const auto road = paddedRoad<kMaxClusters>(roadRows);
+      const auto proposal = recordFollow(refollow, iteration.followStartInner[record], iteration.followStart[record], road, before, inward, outward);
       const Context context{
         .iteration = iteration.iteration,
         .track = track,

@@ -12,7 +12,8 @@
 /// \file FollowRecord.h
 /// \brief The follow stage replayed by the bench's studies: the stage as an
 ///        iteration ran it, its walks recorded step by step through its
-///        observer, and one step of it to a plane with its window's material.
+///        observer, the track it proposes, and one step of it to a plane with
+///        its window's material.
 
 #ifndef GTRK_STUDY_FOLLOWRECORD_H_
 #define GTRK_STUDY_FOLLOWRECORD_H_
@@ -27,9 +28,11 @@
 #include "GenericTracking/Tracking/MeasurementUpdate.h"
 #include "GenericTracking/Tracking/SensorCells.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -139,42 +142,61 @@ struct FollowRecorder : follow::NoObserver {
   void end(FollowEnd why) const { walk->end = why; }
 };
 
-/// \a body(stage), the follow stage of \a iteration (an iteration's
+/// \a rows as a track's row list, no row past them.
+template <std::size_t K>
+[[nodiscard]] ClusterList<K> paddedRoad(std::span<const std::uint32_t> rows)
+{
+  ClusterList<K> road;
+  std::ranges::fill(road.index, ClusterList<K>::kNoCluster);
+  std::ranges::copy(rows, road.index);
+  return road;
+}
+
+/// The rows of \a road with those a follow added, innermost first: \a inward
+/// and \a outward in the order the walks took them.
+[[nodiscard]] inline std::vector<std::uint32_t> followedChain(std::span<const std::uint32_t> inward, std::span<const std::uint32_t> road, std::span<const std::uint32_t> outward)
+{
+  std::vector<std::uint32_t> chain(inward.rbegin(), inward.rend());
+  chain.insert(chain.end(), road.begin(), road.end());
+  chain.insert(chain.end(), outward.begin(), outward.end());
+  return chain;
+}
+
+/// \a body(refollow) with the follow of \a iteration (an iteration's
 /// observation) as it ran: with the shape test or without,
 /// reading the used mask \a used, the frames' widths \a widthPS and the
-/// sensor cells \a cells, its tracks from \a first.
+/// sensor cells \a cells, its tracks from \a first. refollow(inner, outer,
+/// road, count, observe) follows the first count rows of road outward from
+/// the state outer, inward from inner, updated with the beam line where the
+/// iteration has the constraint, observe seeing every decision; it returns
+/// the proposal.
 template <DetectorLayout Det, typename Observation, typename Prop, typename Body>
-void withFollowStage(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Prop& propagator, const std::uint8_t* used, const std::uint32_t* widthPS, const SensorCellsView& cells, std::uint32_t first, const Body& body)
+void withFollow(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, const Prop& propagator, const std::uint8_t* used, const std::uint32_t* widthPS, const SensorCellsView& cells, std::uint32_t first, const Body& body)
 {
   withBools(
     [&]<bool Shape>(std::bool_constant<Shape>) {
       const FollowStage<Det, Shape> stage{&parameters, &frame, &geometry, propagator, iteration.tracks->view(), used, widthPS, cells, nullptr, parameters.sharedInnermost == 0U, nullptr, first};
-      body(stage);
+      body([&](const BoundTrackState& inner, const BoundTrackState& outer, const ClusterList<maxChainLayers<Det>>& road, std::uint32_t count, const auto& observe) {
+        FollowProposal<maxChainLayers<Det>> proposal{};
+        const auto inwardStart = parameters.beamConstraint ? follow::beamLineStart(propagator, parameters, geometry, frame, inner, road.index[0]) : inner;
+        stage.follow(inner, outer, inwardStart, road, count, proposal, observe);
+        return proposal;
+      });
     },
     parameters.shapeTest);
 }
 
-/// Where the follow of an iteration with \a parameters starts inward for a
-/// track with the inner state \a inner and the innermost row \a innermost.
-template <DetectorLayout Det, typename Prop>
-[[nodiscard]] BoundTrackState inwardStartOf(const Prop& propagator, const IterationParameters<Det>& parameters, const TrackingGeometry<Det>& geometry, const TimeFrame<Det>& frame, const BoundTrackState& inner, std::uint32_t innermost)
+/// Both walks of \a refollow (`withFollow`) from \a inner and \a outer on the
+/// first \a count rows of \a road, recorded into \a inward and \a outward
+/// through the stage's own sequencing (outward first, its narrowed time box
+/// and walked count carried into the inward walk), with the rows each
+/// proposes; the proposal.
+template <typename Refollow, std::size_t K>
+FollowProposal<K> recordFollow(const Refollow& refollow, const BoundTrackState& inner, const BoundTrackState& outer, const ClusterList<K>& road, std::uint32_t count, FollowWalk& inward, FollowWalk& outward)
 {
-  return parameters.beamConstraint ? follow::beamLineStart(propagator, parameters, geometry, frame, inner, innermost) : inner;
-}
-
-/// Both walks of \a stage's follow from \a inner and \a outer, inward from
-/// \a inwardStart (`inwardStartOf`), on the first
-/// \a count rows of \a road, recorded into \a inward and \a outward through
-/// the stage's own sequencing (outward first, its narrowed time box and
-/// walked count carried into the inward walk), with the rows each proposes;
-/// the proposal.
-template <typename Stage, std::size_t K>
-FollowProposal<K> recordFollow(const Stage& stage, const BoundTrackState& inner, const BoundTrackState& outer, const BoundTrackState& inwardStart, const ClusterList<K>& road, std::uint32_t count, FollowWalk& inward, FollowWalk& outward)
-{
-  FollowProposal<K> proposal{};
   std::uint32_t from = road.index[0];
   const FollowRecorder recorder{{}, &inward, &from, &outward, &inward, road.index[count - 1U], road.index[0]};
-  stage.follow(inner, outer, inwardStart, road, count, proposal, recorder);
+  const auto proposal = refollow(inner, outer, road, count, recorder);
   outward.raw.assign(proposal.outward, proposal.outward + proposal.outwardCount);
   inward.raw.assign(proposal.inward, proposal.inward + proposal.inwardCount);
   return proposal;

@@ -1466,17 +1466,15 @@ class CompleteAnatomy
         one(radiations[model - 1U], model);
       }
     };
-    withFollowStage(iteration, parameters, frame, geometry, propagator, iteration.followUsed.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) {
+    withFollow(iteration, parameters, frame, geometry, propagator, iteration.followUsed.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& refollow) {
       o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(rows.size()), 8, [&](std::uint32_t a, std::uint32_t b) {
         for (std::uint32_t i = a; i < b; ++i) {
           auto& row = mFollowLossRows[rows[i]];
           const auto particle = mFindable[row.index];
           const auto record = row.record;
           const auto count = static_cast<std::uint32_t>(records.count[record]);
-          ClusterList<kMaxClusters> road{};
-          for (std::uint32_t k = 0; k < kMaxClusters; ++k) {
-            road.index[k] = k < count ? records.clusters[record].index[k] : kNoRow;
-          }
+          const std::span<const std::uint32_t> recordRows{records.clusters[record].index, count};
+          const auto road = paddedRoad<kMaxClusters>(recordRows);
           const auto notOwn = [&](std::uint32_t r) { return !mTruth->rows[r].carries(particle); };
           const auto truePt = static_cast<double>(mTruth->particles.at(particle).pt);
           // What the iteration's follow left.
@@ -1566,27 +1564,12 @@ class CompleteAnatomy
             if (loss && !ordered) {
               continue;
             }
-            FollowProposal<kMaxClusters> proposal{};
             const auto& inner = start ? innerMC : fit.state;
             const auto& outerStart = start ? outerMC : outer;
-            const auto inwardStart = inwardStartOf(propagator, parameters, geometry, frame, inner, road.index[0]);
-            if (loss) {
-              const LossInjector injector{{}, &ratios, road.index[count - 1U], road.index[0]};
-              stage.follow(inner, outerStart, inwardStart, road, count, proposal, injector);
-            } else {
-              stage.follow(inner, outerStart, inwardStart, road, count, proposal, follow::NoObserver{});
-            }
-            // The track's rows with the ones \a proposal holds.
-            const auto chainOf = [&] {
-              std::vector<std::uint32_t> chain;
-              for (std::uint32_t k = proposal.inwardCount; k-- > 0U;) {
-                chain.push_back(proposal.inward[k]);
-              }
-              chain.insert(chain.end(), road.index, road.index + count);
-              chain.insert(chain.end(), proposal.outward, proposal.outward + proposal.outwardCount);
-              return chain;
-            };
-            const auto chain = chainOf();
+            auto proposal = loss ? refollow(inner, outerStart, road, count, LossInjector{{}, &ratios, road.index[count - 1U], road.index[0]}) : refollow(inner, outerStart, road, count, follow::NoObserver{});
+            // The record's rows with the ones the proposal holds.
+            const auto chainNow = [&] { return followedChain({proposal.inward, proposal.inwardCount}, recordRows, {proposal.outward, proposal.outwardCount}); };
+            const auto chain = chainNow();
             const auto wrong = static_cast<std::uint32_t>(std::ranges::count_if(chain, notOwn));
             row.oracleAdded[walk] = static_cast<std::int8_t>(chain.size() - count);
             row.oracleWrong[walk] = static_cast<std::int8_t>(wrong);
@@ -1608,7 +1591,7 @@ class CompleteAnatomy
                 refused = true;
               }
             }
-            auto left = chainOf();
+            auto left = chainNow();
             const auto outcome = cut(static_cast<std::uint32_t>(left.size()), static_cast<std::uint32_t>(std::ranges::count_if(left, notOwn)), state);
             row.oracleOutcome[walk] = static_cast<std::int8_t>(refused && (outcome == kOracleShort || outcome == kOraclePtFloor) ? kOracleRefused : outcome);
             row.oracleRefused = static_cast<std::uint8_t>(row.oracleRefused | (refused ? 1U << walk : 0U));
@@ -1848,17 +1831,15 @@ class CompleteAnatomy
     const auto records = iteration.selection->records();
     std::vector<std::string> keys(dropped.size());
     // The stage as the iteration instantiated it (see replayExtension).
-    withFollowStage(iteration, parameters, frame, geometry, propagator, iteration.followUsed.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) {
+    withFollow(iteration, parameters, frame, geometry, propagator, iteration.followUsed.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& refollow) {
       o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(dropped.size()), 64, [&](std::uint32_t a, std::uint32_t b) {
         for (std::uint32_t i = a; i < b; ++i) {
           const auto index = dropped[i];
           const auto particle = mFindable[index];
           const auto record = selectedRecord[index];
-          ClusterList<kMaxClusters> road{};
           const auto count = records.count[record];
-          for (std::uint32_t k = 0; k < kMaxClusters; ++k) {
-            road.index[k] = k < count ? records.clusters[record].index[k] : kNoRow;
-          }
+          const std::span<const std::uint32_t> recordRows{records.clusters[record].index, count};
+          const auto road = paddedRoad<kMaxClusters>(recordRows);
           // The particle's rows: second rows, and own rows free beyond the
           // record's outermost on its leg.
           const auto& own = rowsOf(particle);
@@ -1878,7 +1859,7 @@ class CompleteAnatomy
                 back = back || legOnLayer[layer] != legs[k];
               }
               legOnLayer[layer] = legs[k];
-              if (std::find(road.index, road.index + count, own[k]) != road.index + count) {
+              if (std::ranges::find(recordRows, own[k]) != recordRows.end()) {
                 last = k;
               }
             }
@@ -1899,7 +1880,7 @@ class CompleteAnatomy
           } else {
             Walk outward;
             Walk inward;
-            const auto walkedProposal = recordFollow(stage, fit.state, outwardState, inwardStartOf(propagator, parameters, geometry, frame, fit.state, road.index[0]), road, count, inward, outward);
+            const auto walkedProposal = recordFollow(refollow, fit.state, outwardState, road, count, inward, outward);
             const auto* outRows = walkedProposal.outward;
             const auto* inRows = walkedProposal.inward;
             const auto walked = walkedProposal.outwardCount;
@@ -1907,12 +1888,7 @@ class CompleteAnatomy
             if (!mDroppedWalks.empty()) {
               mDroppedWalks[i] = {.outward = outward, .inward = inward, .road = road, .roadCount = static_cast<std::uint8_t>(count), .walked = true};
             }
-            std::vector<std::uint32_t> combined;
-            for (std::uint32_t k = inWalked; k-- > 0U;) {
-              combined.push_back(inRows[k]);
-            }
-            combined.insert(combined.end(), road.index, road.index + count);
-            combined.insert(combined.end(), outRows, outRows + walked);
+            const auto combined = followedChain({inRows, inWalked}, recordRows, {outRows, walked});
             const auto need = parameters.minClustersAfterFollow > count ? parameters.minClustersAfterFollow - count : 0U;
             const auto added = static_cast<std::uint32_t>(walked + inWalked);
             std::uint32_t wrong = 0U;
@@ -1973,8 +1949,7 @@ class CompleteAnatomy
                 own0 = sameLeg ? "no own row on its layer, own rows of its leg beyond" : (later ? "past its last on its leg, the way back beyond" : "past its last row");
               }
               firstWrong = std::format("first wrong row: layer {}, {}", static_cast<std::int32_t>(layer), own0);
-              std::vector<std::uint32_t> trimmed(road.index, road.index + count);
-              trimmed.insert(trimmed.end(), outRows, outRows + w);
+              const auto trimmed = followedChain({}, recordRows, {outRows, w});
               if (trimmed.size() < parameters.minClustersAfterFollow) {
                 cut = std::format("cut before it: {} rows, short of the length", trimmed.size());
               } else {
@@ -3198,9 +3173,8 @@ class CompleteAnatomy
       }
     }
     std::vector<Replay> replays(dropped.size());
-    std::vector<ClusterList<kMaxClusters>> roads(dropped.size());
     std::vector<std::uint8_t> agrees(dropped.size(), 0U);
-    withFollowStage(iteration, parameters, frame, geometry, propagator, used.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& stage) {
+    withFollow(iteration, parameters, frame, geometry, propagator, used.data(), mMaxWidthPS.data(), mCells.view(), iteration.trackOffset, [&](const auto& refollow) {
       o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(dropped.size()), 256, [&](std::uint32_t a, std::uint32_t b) {
         for (auto i = a; i < b; ++i) {
           const auto at = dropped[i];
@@ -3208,12 +3182,8 @@ class CompleteAnatomy
           // The road: the track's rows less the ones its follow added.
           const std::span<const std::uint32_t> rows{iteration.followEndClusters[at].index, iteration.followEndCount[at]};
           const auto road = roadOf(rows, &proposal);
-          auto& list = roads[i];
-          for (std::uint32_t k = 0; k < kMaxClusters; ++k) {
-            list.index[k] = k < road.size() ? road[k] : kNoRow;
-          }
           Walk outward;
-          const auto walked = recordFollow(stage, iteration.followStartInner[at], iteration.followStart[at], inwardStartOf(propagator, parameters, geometry, frame, iteration.followStartInner[at], list.index[0]), list, static_cast<std::uint8_t>(road.size()), replays[i], outward);
+          const auto walked = recordFollow(refollow, iteration.followStartInner[at], iteration.followStart[at], paddedRoad<kMaxClusters>(road), static_cast<std::uint32_t>(road.size()), replays[i], outward);
           // The iteration's proposal is what the bid kept: a prefix of the walk's.
           agrees[i] = walked.inwardCount >= proposal.inwardCount && walked.outwardCount >= proposal.outwardCount && std::equal(proposal.inward, proposal.inward + proposal.inwardCount, walked.inward) && std::equal(proposal.outward, proposal.outward + proposal.outwardCount, walked.outward) ? 1U : 0U;
           replays[i].outward.push_back(std::move(outward));
@@ -6429,20 +6399,12 @@ class CompleteAnatomy
         // The chains, in the fit's order: the inward rows innermost first, the
         // road, the outward rows.
         const auto chainWith = [&](std::uint32_t extra) {
-          std::vector<std::uint32_t> rows;
-          std::vector<std::uint32_t> inward = inwardTaken;
-          if (direction == PropagationDirection::kBackward && extra != kNoRow) {
-            inward.push_back(extra);
+          auto inward = inwardTaken;
+          auto outward = outwardTaken;
+          if (extra != kNoRow) {
+            (direction == PropagationDirection::kForward ? outward : inward).push_back(extra);
           }
-          for (auto k = inward.size(); k-- > 0U;) {
-            rows.push_back(inward[k]);
-          }
-          rows.insert(rows.end(), road.begin(), road.end());
-          rows.insert(rows.end(), outwardTaken.begin(), outwardTaken.end());
-          if (direction == PropagationDirection::kForward && extra != kNoRow) {
-            rows.push_back(extra);
-          }
-          return rows;
+          return followedChain(inward, road, outward);
         };
         const auto accepted = [&](const std::vector<std::uint32_t>& rows) {
           const auto fit = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = rows.data()}, static_cast<std::int32_t>(rows.size()), kinkBudget(parameters));
@@ -6794,7 +6756,7 @@ class CompleteAnatomy
     // choice among passing rows and the end decisions on the last row's
     // density change which rows a walk takes. FollowEnd stays off: its end
     // states are the follow's own.
-    withFollowStage(iteration, parameters, frame, geometry, propagator, used.data(), mMaxWidthPS.data(), mCells.view(), first, [&](const auto& stage) {
+    withFollow(iteration, parameters, frame, geometry, propagator, used.data(), mMaxWidthPS.data(), mCells.view(), first, [&](const auto& refollow) {
       // Each track's walks on its own thread: the stage is read-only, the
       // replay is the track's.
       o2::gtrk::detail::parallelFor(*mArena, first, last, 256, [&](std::uint32_t a, std::uint32_t b) {
@@ -6814,16 +6776,9 @@ class CompleteAnatomy
             start = mSnapshot[track].state;
             outer = mSnapshot[track].outwardState;
           } else {
-            for (std::uint8_t i = 0; i < view.count[track]; ++i) {
-              const auto row = view.clusters[track].index[i];
-              const bool added = std::find(proposal.inward, proposal.inward + proposal.inwardCount, row) != proposal.inward + proposal.inwardCount || std::find(proposal.outward, proposal.outward + proposal.outwardCount, row) != proposal.outward + proposal.outwardCount;
-              if (!added) {
-                road.index[count++] = row;
-              }
-            }
-            for (std::uint32_t i = count; i < kMaxClusters; ++i) {
-              road.index[i] = kNoRow;
-            }
+            const auto rows = roadOf(std::span<const std::uint32_t>{view.clusters[track].index, view.count[track]}, &proposal);
+            road = paddedRoad<kMaxClusters>(rows);
+            count = static_cast<std::uint8_t>(rows.size());
             // The states the follow started from where the tracker kept them,
             // else the road's refit again.
             const auto element = track - first;
@@ -6840,7 +6795,7 @@ class CompleteAnatomy
             }
           }
           Walk outward;
-          const auto walked = recordFollow(stage, start, outer, inwardStartOf(propagator, parameters, geometry, frame, start, road.index[0]), road, count, replay, outward);
+          const auto walked = recordFollow(refollow, start, outer, road, count, replay, outward);
           replay.road = road;
           replay.roadCount = count;
           replay.agrees = walked.inwardCount >= proposal.inwardCount && std::equal(proposal.inward, proposal.inward + proposal.inwardCount, walked.inward);
@@ -6888,34 +6843,20 @@ class CompleteAnatomy
       for (auto track = a; track < b; ++track) {
         auto& replay = replays[track - first];
         const std::uint32_t priority = last - track;
-        replay.kept = static_cast<std::uint32_t>(replay.raw.size());
-        for (std::uint32_t i = 0; i < replay.raw.size(); ++i) {
-          if (slots[replay.raw[i]] != priority) {
-            replay.kept = i;
-            break;
-          }
-        }
-        // The outward walk's bid the same way.
-        const auto& proposal = proposals[track - first];
+        // How many rows the bid leaves a walk: up to its first row lost.
+        const auto keptOf = [&](const std::vector<std::uint32_t>& rows) { return static_cast<std::uint32_t>(std::ranges::find_if(rows, [&](std::uint32_t row) { return slots[row] != priority; }) - rows.begin()); };
+        replay.kept = keptOf(replay.raw);
         for (auto& outward : replay.outward) {
-          outward.kept = static_cast<std::uint32_t>(outward.raw.size());
-          for (std::uint32_t i = 0; i < outward.raw.size(); ++i) {
-            if (slots[outward.raw[i]] != priority) {
-              outward.kept = i;
-              break;
-            }
-          }
+          outward.kept = keptOf(outward.raw);
         }
+        const auto& proposal = proposals[track - first];
         const std::uint32_t outwardKept = replay.outward.empty() ? proposal.outwardCount : replay.outward.front().kept;
         // The extended refit's acceptance (`follow::Refit`): the inward rows
         // kept, the road, the outward rows kept; and the rows it leaves.
         FollowProposal<kMaxClusters> left{};
         if (replay.kept + outwardKept != 0U) {
           std::vector<std::uint32_t> combined;
-          for (auto i = replay.kept; i-- > 0U;) {
-            combined.push_back(replay.raw[i]);
-          }
-          if (replay.outward.empty()) {
+          if (replay.outward.empty()) { // no walk replayed, inward neither
             for (std::uint8_t i = 0; i < view.count[track]; ++i) {
               const auto row = view.clusters[track].index[i];
               if (std::find(proposal.inward, proposal.inward + proposal.inwardCount, row) == proposal.inward + proposal.inwardCount) {
@@ -6923,9 +6864,7 @@ class CompleteAnatomy
               }
             }
           } else {
-            combined.insert(combined.end(), replay.road.index, replay.road.index + replay.roadCount);
-            const auto& outward = replay.outward.front().raw;
-            combined.insert(combined.end(), outward.begin(), outward.begin() + outwardKept);
+            combined = followedChain({replay.raw.data(), replay.kept}, {replay.road.index, replay.roadCount}, {replay.outward.front().raw.data(), outwardKept});
           }
           replay.refitRows = combined;
           replay.refitCount = static_cast<std::uint8_t>(std::min(static_cast<std::uint32_t>(combined.size()), kMaxClusters));
@@ -8135,15 +8074,13 @@ class CompleteAnatomy
     // walk takes at most one per step, and `raw` is the walk's result, short
     // of the rows its end dropped (the unconfirmed drop, the end refusals) that this step's
     // state still carries.
-    std::vector<std::uint32_t> chain;
-    for (auto i = std::min(stepIndex, static_cast<std::uint32_t>(replay.steps.size())); i-- > 0U;) {
+    std::vector<std::uint32_t> taken;
+    for (std::uint32_t i = 0; i < stepIndex; ++i) {
       if (replay.steps[i].choice != kNoRow) {
-        chain.push_back(replay.steps[i].choice);
+        taken.push_back(replay.steps[i].choice);
       }
     }
-    for (std::uint8_t i = 0; i < replay.roadCount; ++i) {
-      chain.push_back(replay.road.index[i]);
-    }
+    const auto chain = followedChain(taken, {replay.road.index, replay.roadCount}, {});
     const auto clusters = fitMeasurements(propagator, geometry, material, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
     BoundTrackState noBeam;
     BoundTrackState joint;
