@@ -526,19 +526,29 @@ template <DetectorLayout Det>
   return (dx * dx) + (dy * dy) + (dz * dz);
 }
 
+/// \a point on \a layer in the rows' coordinates, as the measurements have
+/// theirs (`gridPoint`): its azimuth \a phi and second coordinate \a second
+/// about the beam line. Its distance from the beam line.
+template <DetectorLayout Det>
+GPUhdi() GPUAlwaysInline() Scalar aboutBeamLine(const IterationParameters<Det>& parameters, LayerID layer, const Scalar* point, Scalar& phi, Scalar& second)
+{
+  const Scalar x = point[0] - parameters.beamX;
+  const Scalar y = point[1] - parameters.beamY;
+  const Scalar r = hypotOf(x, y);
+  phi = azimuth(x, y);
+  second = secondCoordinate<Det>(layer, r, point[2]);
+  return r;
+}
+
 /// The centre of a step's window on \a layer, in the rows' coordinates: the
-/// nominal crossing \a prediction, which is the detector frame's, as its
-/// point's azimuth and second coordinate about the beam line, as the
-/// measurements have theirs (`gridPoint`).
+/// nominal crossing \a prediction, which is the detector frame's, about the beam line
+/// (`aboutBeamLine`).
 template <DetectorLayout Det>
 GPUhdi() GPUAlwaysInline() void windowCentre(const IterationParameters<Det>& parameters, LayerID layer, const LayerCrossingPrediction& prediction, Scalar& phi, Scalar& second)
 {
   Scalar point[3]{};
   crossingPoint(parameters, layer, prediction, point);
-  const Scalar x = point[0] - parameters.beamX;
-  const Scalar y = point[1] - parameters.beamY;
-  phi = azimuth(x, y);
-  second = secondCoordinate<Det>(layer, hypotOf(x, y), point[2]);
+  aboutBeamLine(parameters, layer, point, phi, second);
 }
 
 /// The window of a step onto \a layer before its prediction narrows it

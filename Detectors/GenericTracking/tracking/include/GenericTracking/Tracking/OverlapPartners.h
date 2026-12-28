@@ -410,13 +410,9 @@ struct ProposePartners {
         // Its rows about the crossing.
         Scalar point[3]{};
         surfaceToGlobal(plane, at.loc0(), at.loc1(), point);
-        const Scalar x = point[0] - parameters->beamX;
-        const Scalar y = point[1] - parameters->beamY;
-        const Scalar r = hypotOf(x, y);
         CandidateWindow window = timeWindow(box, maxWidthPS[layer]);
-        window.phiCentre = azimuth(x, y);
+        const Scalar r = follow::aboutBeamLine(*parameters, layer, point, window.phiCentre, window.secondCentre);
         window.phiHalfWidth = Math::Min(spread / r, kPi<Scalar>);
-        window.secondCentre = secondCoordinate<Det>(layer, r, point[2]);
         window.secondHalfWidth = spread;
         const auto towards = crossed.pathLength > 0.F ? PropagationDirection::kForward : PropagationDirection::kBackward;
         Record best{};
