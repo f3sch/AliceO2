@@ -1219,18 +1219,23 @@ class DecayVertexFitter
         }
         FreeState<6> to{};
         std::array<Dual<6>, 2> loc{};
-        if (!crossToPlane(from, plane, mPhysicalField, to, loc)) {
+        // The crossing from `from`, its Jacobians kept.
+        const auto cross = [&] {
+          if (!crossToPlane(from, plane, mPhysicalField, to, loc)) {
+            return false;
+          }
+          for (std::uint32_t c = 0; c < 6; ++c) {
+            for (std::uint32_t r = 0; r < 6; ++r) {
+              step[j][(r * 6) + c] = static_cast<double>(to[r].d[c]);
+            }
+            for (std::uint32_t r = 0; r < 2; ++r) {
+              local[j][(r * 6) + c] = static_cast<double>(loc[r].d[c]);
+            }
+          }
+          return true;
+        };
+        if (!cross()) {
           return VertexFitStatus::kNoCrossing;
-        }
-        for (std::uint32_t r = 0; r < 6; ++r) {
-          for (std::uint32_t c = 0; c < 6; ++c) {
-            step[j][(r * 6) + c] = static_cast<double>(to[r].d[c]);
-          }
-        }
-        for (std::uint32_t r = 0; r < 2; ++r) {
-          for (std::uint32_t c = 0; c < 6; ++c) {
-            local[j][(r * 6) + c] = static_cast<double>(loc[r].d[c]);
-          }
         }
         const Scalar a[3] = {static_cast<Scalar>(state[0]), static_cast<Scalar>(state[1]), static_cast<Scalar>(state[2])};
         const Scalar b[3] = {static_cast<Scalar>(to[0].v), static_cast<Scalar>(to[1].v), static_cast<Scalar>(to[2].v)};
@@ -1256,18 +1261,8 @@ class DecayVertexFitter
               derivativeBefore = static_cast<double>(nearer.qOverPDerivative);
               from[5].v = scaleBefore * state[5];
               from[5].d[5] = static_cast<decay_fit_detail::Derivative>(derivativeBefore);
-              if (!crossToPlane(from, plane, mPhysicalField, to, loc)) {
+              if (!cross()) {
                 return VertexFitStatus::kNoCrossing;
-              }
-              for (std::uint32_t r = 0; r < 6; ++r) {
-                for (std::uint32_t c = 0; c < 6; ++c) {
-                  step[j][(r * 6) + c] = static_cast<double>(to[r].d[c]);
-                }
-              }
-              for (std::uint32_t r = 0; r < 2; ++r) {
-                for (std::uint32_t c = 0; c < 6; ++c) {
-                  local[j][(r * 6) + c] = static_cast<double>(loc[r].d[c]);
-                }
               }
             }
             const auto farther = energyLoss(static_cast<Scalar>(to[5].v), static_cast<Scalar>(chain.mass), charge, segment[j].fartherXRho);
