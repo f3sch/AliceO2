@@ -12,7 +12,7 @@
 /// \file DeviceSecondaryVertexFitter.cuh
 /// \brief DeviceSecondaryVertexFitter<Det, Material> on one backend: a
 ///        timeframe's arrays kept, a batch of candidates uploaded, their
-///        workspaces sized and the candidates fitted, one thread each, in
+///        workspaces placed and the candidates fitted, one thread each, in
 ///        launches that fit the arena (`secondary_fit_device::Fit`, each
 ///        variant's kernel in its own unit).
 

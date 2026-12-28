@@ -16,11 +16,10 @@
 ///
 /// `configure` uploads the run's material; `setTimeframe` a timeframe's
 /// channels, daughter-table entries, species, mixtures, groups' points and
-/// points, kept until the next; `fit` uploads a batch of candidates, has
-/// every candidate's workspace size computed on the device and fits them in
-/// launches of as many as the arena's free memory holds, the outputs copied
-/// back after each. A candidate whose workspace alone exceeds the free memory
-/// is not fitted: its fit says `kTooLarge`.
+/// points, kept until the next; `fit` uploads a batch of candidates and fits
+/// them, each in a workspace of the size the caller gives, in launches of as
+/// many as the arena's free memory holds, the outputs copied back after each.
+/// It fails if one candidate alone exceeds the free memory.
 
 #ifndef GTRK_VERTEXING_GPU_DEVICESECONDARYVERTEXFITTER_H_
 #define GTRK_VERTEXING_GPU_DEVICESECONDARYVERTEXFITTER_H_
