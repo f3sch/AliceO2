@@ -1849,12 +1849,7 @@ std::int32_t seedingStrategy(const Options& options, Controller<Det>& tracker, c
     throw std::runtime_error("cannot write " + options.seedingStrategy);
   }
   if (!options.seedingParticles.empty()) {
-    std::ofstream particles(options.seedingParticles);
-    study.writeParticles(particles);
-    particles.close();
-    if (!particles) {
-      throw std::runtime_error("cannot write " + options.seedingParticles);
-    }
+    study.writeParticles(options.seedingParticles);
   }
   return status;
 }
@@ -3154,12 +3149,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
   }
 
   if (seedingReal && !options.seedingParticles.empty()) {
-    std::ofstream particles(options.seedingParticles);
-    seedingReal->writeParticles(particles);
-    particles.close();
-    if (!particles) {
-      throw std::runtime_error("cannot write " + options.seedingParticles);
-    }
+    seedingReal->writeParticles(options.seedingParticles);
   }
   const bool same = std::ranges::all_of(digests, [&](std::uint64_t digest) { return digest == digests.front(); });
   std::vector<double> warm{walls.begin() + (walls.size() > 1U ? 1 : 0), walls.end()};

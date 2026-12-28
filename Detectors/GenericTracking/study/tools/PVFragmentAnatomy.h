@@ -79,7 +79,6 @@
 #include <fstream>
 #include <limits>
 #include <map>
-#include <numeric>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -247,8 +246,7 @@ void writePVFragmentAnatomy(const std::string& prefix, const PrimaryVertexAnatom
   {
     auto out = openOutput(prefix + ".pva-tracks.csv");
     out << "track,claim_round,claimed_by,assigned,split,reassigned,finder_vertex,vertex,majority_collision,majority_rows,rows\n";
-    std::vector<RowParticles> rows;
-    std::vector<std::uint32_t> order;
+    std::vector<std::uint32_t> rows;
     for (std::uint32_t t = 0; t < trackCount; ++t) {
       if (!primary_vertex::usable(perigees[t], beam, settings.maxD0NSigma)) {
         continue;
@@ -256,12 +254,10 @@ void writePVFragmentAnatomy(const std::string& prefix, const PrimaryVertexAnatom
       rows.clear();
       for (const auto& ref : references.subspan(offsets[t], offsets[t + 1U] - offsets[t])) {
         if (refitRow(ref)) {
-          rows.push_back(truth.rows[ref.row]);
+          rows.push_back(ref.row);
         }
       }
-      order.resize(rows.size());
-      std::iota(order.begin(), order.end(), 0U);
-      const auto majority = majorityParticle(rows, std::span<const std::uint32_t>{order});
+      const auto majority = majorityParticle(truth.rows, std::span<const std::uint32_t>{rows});
       const auto& course = anatomy.tracks[t];
       out << std::format("{},{},{},{},{},{},{},{},{},{},{}\n", t, index(course.claimRound), index(course.claimedBy), index(course.assigned), index(course.split), index(course.reassigned),
                          index(course.output), index(vertexOf[t]), majority.particle == kNoTrackParticle ? std::int64_t{-1} : static_cast<std::int64_t>(collisionOf(majority.particle)),

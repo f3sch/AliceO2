@@ -12,8 +12,8 @@
 /// \file FollowRecord.h
 /// \brief The follow stage replayed by the bench's studies: the stage as an
 ///        iteration ran it, its walks recorded step by step through its
-///        observer, the track it proposes, and one step of it to a plane with
-///        its window's material.
+///        observer, the track it proposes, one step of it to a plane with
+///        its window's material, and the layers' rows its rate reads.
 
 #ifndef GTRK_STUDY_FOLLOWRECORD_H_
 #define GTRK_STUDY_FOLLOWRECORD_H_
@@ -29,6 +29,7 @@
 #include "GenericTracking/Tracking/SensorCells.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -42,6 +43,31 @@ namespace o2::gtrk::study
 
 /// No row, a road's `ClusterList::kNoCluster`.
 inline constexpr std::uint32_t kNoFollowRow = std::numeric_limits<std::uint32_t>::max();
+
+/// A timeframe's rows by layer, as the follow's rate reads them
+/// (`follow::LayerOccupancy`).
+template <DetectorLayout Det>
+class LayerRows
+{
+ public:
+  LayerRows(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry) : mOffsets(kLayers + 1U), mLower(frame.size()), mUpper(frame.size()), mAreas(follow::layerAreas(geometry))
+  {
+    follow::fillLayerOccupancy(frame, geometry, std::span{mOffsets}, std::span{mLower}, std::span{mUpper}, [](std::uint32_t count, const auto& body) {
+      for (std::uint32_t layer = 0; layer < count; ++layer) {
+        body(layer);
+      }
+    });
+  }
+
+  [[nodiscard]] follow::LayerOccupancy view() const { return {.offsets = mOffsets.data(), .lower = mLower.data(), .upper = mUpper.data(), .area = mAreas.data()}; }
+
+ private:
+  static constexpr auto kLayers = static_cast<std::uint32_t>(Detector<Det>::nLayers);
+  std::vector<std::uint32_t> mOffsets;
+  std::vector<std::uint32_t> mLower;
+  std::vector<std::uint32_t> mUpper;
+  std::array<Scalar, kLayers> mAreas;
+};
 
 /// A row a step of the follow visited: what became of it and its update's
 /// chi2.

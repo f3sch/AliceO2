@@ -3798,7 +3798,9 @@ class CompleteAnatomy
     const auto gate = static_cast<double>(parameters.clusterChi2Max);
     constexpr std::array<const char*, 4> kEnds{"noTarget", "holes", "noRow", "capacity"};
     constexpr std::array<const char*, 3> kRefits{"kept", "failedFit", "aboveChi2"};
-    layerOccupancy(frame, geometry);
+    if (!mLayerRows) {
+      mLayerRows.emplace(frame, geometry);
+    }
     std::vector<std::string> text(replayed.size());
     std::vector<std::string> edits(mEditCsv ? replayed.size() : 0U);
     o2::gtrk::detail::parallelFor(*mArena, 0U, static_cast<std::uint32_t>(replayed.size()), 256, [&](std::uint32_t a, std::uint32_t b) {
@@ -5496,29 +5498,11 @@ class CompleteAnatomy
     }
   }
 
-  /// Each layer's rows' time boxes and its sensors' area, as the follow's
-  /// rate reads them (`follow::fillLayerOccupancy`); made once per timeframe.
-  void layerOccupancy(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry)
-  {
-    if (!mOccupancyOffsets.empty()) {
-      return;
-    }
-    mOccupancyOffsets.assign(kLayers + 1U, 0U);
-    mOccupancyLower.assign(frame.size(), 0U);
-    mOccupancyUpper.assign(frame.size(), 0U);
-    follow::fillLayerOccupancy(frame, geometry, std::span{mOccupancyOffsets}, std::span{mOccupancyLower}, std::span{mOccupancyUpper}, [](std::uint32_t count, const auto& body) {
-      for (std::uint32_t layer = 0; layer < count; ++layer) {
-        body(layer);
-      }
-    });
-    mLayerAreas = follow::layerAreas(geometry);
-  }
   /// \a layer's rows \a window's time test lets through over the layer's
   /// sensors' area [1/cm2]: the follow's own (`follow::layerDensity`).
   [[nodiscard]] double layerDensity(LayerID layer, const CandidateWindow& window) const
   {
-    const follow::LayerOccupancy occupancy{.offsets = mOccupancyOffsets.data(), .lower = mOccupancyLower.data(), .upper = mOccupancyUpper.data(), .area = mLayerAreas.data()};
-    return static_cast<double>(follow::layerDensity(occupancy, layer, window));
+    return static_cast<double>(follow::layerDensity(mLayerRows->view(), layer, window));
   }
 
   /// The innovation of \a measurement against the prediction \a predicted
@@ -5565,7 +5549,9 @@ class CompleteAnatomy
     const auto gate = static_cast<double>(parameters.clusterChi2Max);
     auto edges = kClutterEdges;
     edges.back() = gate;
-    layerOccupancy(frame, geometry);
+    if (!mLayerRows) {
+      mLayerRows.emplace(frame, geometry);
+    }
     std::vector<ClutterWalks> walks;
     walks.reserve(replayed.size() + mDroppedWalks.size());
     for (const auto& replay : replayed) {
@@ -8111,10 +8097,7 @@ class CompleteAnatomy
   std::vector<DroppedWalks> mDroppedWalks;         ///< the observed iteration's dropped records' walks (`replayDropped`, for `clutterStudy`)
   std::map<std::string, DecisionTally> mDecisions; ///< `decisionStudy`'s, by population, iteration, pT, walk and layers
   std::map<std::string, BlockerTally> mBlockers;   ///< `blockerStudy`'s, the last observed iteration's
-  std::vector<std::uint32_t> mOccupancyOffsets;    ///< per layer its rows' range in the two below, and the count (`layerOccupancy`)
-  std::vector<std::uint32_t> mOccupancyLower;      ///< the rows' time boxes' starts, sorted per layer
-  std::vector<std::uint32_t> mOccupancyUpper;      ///< their ends, sorted per layer
-  std::array<Scalar, kLayers> mLayerAreas{};       ///< per layer its sensors' area [cm2]
+  std::optional<LayerRows<Det>> mLayerRows;        ///< the timeframe's rows by layer, made at the first need
   bool mPathOrdered = false;
   /// The path order's outcome, [not in the class, the class][timed as the distance had it, reordered, kept, first row on a layer changed].
   std::array<std::array<std::uint32_t, 4>, 2> mPathCounts{};
