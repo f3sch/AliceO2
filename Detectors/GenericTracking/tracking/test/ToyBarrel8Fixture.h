@@ -11,9 +11,10 @@
 
 /// \file ToyBarrel8Fixture.h
 /// \brief Timeframes of helices on the deep ToyBarrel8, for the tests of the
-///        neighbour stage, the level sweep, the roads and the follow; the
-///        sensors, the hits on them and the fixture for any toy of
-///        ToyBarrel8's layers (as testInactiveLayers.cxx's).
+///        neighbour stage, the level sweep, the roads, the follow, the
+///        iterations and the seeding-vertex pass; the sensors, the hits on
+///        them and the fixture for any toy of ToyBarrel8's layers (as
+///        testInactiveLayers.cxx's).
 
 #ifndef GTRK_TEST_TOYBARREL8FIXTURE_H_
 #define GTRK_TEST_TOYBARREL8FIXTURE_H_
@@ -30,8 +31,11 @@
 #include "ToyBarrel8.h"
 #include "UniformMaterial.h"
 
+#include <boost/test/unit_test.hpp>
+
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -303,6 +307,115 @@ inline std::vector<Hit> sliceHits()
     }
   }
   return hits;
+}
+
+/// The iterations' event: twelve tracks on the sensors over 1.1 us, the even
+/// ones stiff, 2 to 3 GeV, the odd ones soft, 0.4 to 0.7 GeV. The first of
+/// `iterations`, down to 1 GeV, takes the stiff ones, the second, down to 0.3
+/// GeV, works around their rows.
+namespace iterated
+{
+
+constexpr std::uint32_t kTracks = 12U;
+constexpr double kDurationNS = 1100.;
+
+constexpr bool stiff(std::uint32_t track) { return track % 2U == 0U; }
+constexpr double startNSOf(std::uint32_t track) { return 37. + (83. * static_cast<double>(track)); }
+
+/// The hits of track \a track from the origin at \a startNS, the first
+/// track's direction \a phi0.
+inline std::vector<Hit> trackHits(std::uint32_t track, double startNS, double phi0 = 0.3)
+{
+  const auto k = static_cast<double>(track);
+  const double pt = stiff(track) ? 2. + (0.2 * static_cast<double>(track % 5U)) : 0.4 + (0.06 * static_cast<double>(track % 5U));
+  return sensorHelixHits(std::fmod(phi0 + (0.9 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, startNS);
+}
+
+inline std::vector<IterationSettings> iterations(VertexSource source = VertexSource::kBeamLine)
+{
+  auto first = iterationSettings();
+  first.vertexSource = source;
+  auto second = first;
+  second.windows.minPtGeV = 0.3;
+  return {first, second};
+}
+
+/// One vertex per track, at its start time on the beam axis: a point box.
+inline std::vector<SeedingVertex> trackVertices()
+{
+  std::vector<SeedingVertex> vertices;
+  vertices.reserve(kTracks);
+  for (std::uint32_t track = 0; track < kTracks; ++track) {
+    const std::uint32_t timePS = 37'000U + (83'000U * track);
+    vertices.push_back({.timePS = timePS, .widthPS = 0U, .z = 0.F, .varZ = 4.e-4F, .varTransverse = 1.e-6F});
+  }
+  return vertices;
+}
+
+} // namespace iterated
+
+/// The seeding-vertex pass's event: two collisions of eight tracks each, 500
+/// ns apart, every track 0.5 to 2.6 GeV from the origin.
+namespace collisions
+{
+
+constexpr std::uint32_t kCollisions = 2U;
+constexpr std::uint32_t kTracksPerCollision = 8U;
+constexpr std::uint32_t kTracks = kCollisions * kTracksPerCollision;
+constexpr std::array<double, kCollisions> kStartNS{37., 537.};
+constexpr double kDurationNS = 600.;
+
+inline std::vector<Hit> hits()
+{
+  std::vector<Hit> result;
+  for (std::uint32_t track = 0; track < kTracks; ++track) {
+    const auto k = static_cast<double>(track);
+    const double pt = 0.5 + (0.3 * static_cast<double>(track % kTracksPerCollision));
+    const auto one = sensorHelixHits(std::fmod(0.3 + (2.1 * k), kTwoPi<double>), 0.03 * std::cos(1.3 * k), pt, kStartNS[track / kTracksPerCollision]);
+    BOOST_REQUIRE(one.size() == kLayers);
+    result.insert(result.end(), one.begin(), one.end());
+  }
+  return result;
+}
+
+/// The pass: the beam line, the three innermost layers, no holes, 0.3 GeV.
+inline IterationSettings passSettings()
+{
+  auto settings = iterationSettings();
+  settings.windows.minPtGeV = 0.3;
+  settings.minClusters = 3;
+  settings.maxKinks = 0;
+  settings.skipLinks = false;
+  settings.layerMask = 0b111U;
+  settings.follow = false;
+  return settings;
+}
+
+} // namespace collisions
+
+/// A track as the tests compare it: its iteration, its rows and its chi2's
+/// bits.
+struct Found {
+  std::uint8_t iteration = 0U;
+  std::vector<std::uint32_t> rows;
+  std::uint32_t chi2 = 0U;
+  bool operator==(const Found&) const = default;
+};
+
+inline std::vector<Found> found(const Controller::TimeframeResult& result)
+{
+  std::vector<Found> tracks;
+  tracks.reserve(result.store->size());
+  const auto view = result.store->tracks().view();
+  for (std::uint32_t i = 0; i < result.store->size(); ++i) {
+    const auto rows = result.store->rows(i);
+    tracks.push_back({
+      .iteration = view.iteration[i],
+      .rows = {rows.begin(), rows.end()},
+      .chi2 = std::bit_cast<std::uint32_t>(view.chi2[i]),
+    });
+  }
+  return tracks;
 }
 
 } // namespace o2::gtrk::toybarrel8
