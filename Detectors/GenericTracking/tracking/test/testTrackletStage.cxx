@@ -16,7 +16,6 @@
 #define BOOST_TEST_MODULE Test GTRK TrackletStage
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Base/LayerLinks.h"
-#include "GenericTracking/Tracking/CpuBackend.h"
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/LayerRowMap.h"
 #include "GenericTracking/Tracking/MeasurementGridBuilder.h"
@@ -81,7 +80,6 @@ struct StageToy {
 using Frame = TimeFrame<StageToy>;
 using Sources = LayerRowMap<StageToy>;
 using Output = StageOutput<TrackletT>;
-using Cpu = CpuStage<TrackletT>;
 /// The tracklet stage alone: chains of two clusters, so the iteration takes
 /// every link (`takenLinks`).
 constexpr std::int32_t kChainClusters = 2;
@@ -614,21 +612,7 @@ BOOST_AUTO_TEST_CASE(CpuStageMatchesTheSerialReference)
     BOOST_REQUIRE((runSerial(serial, stage) == StageStatus::kComplete));
     BOOST_REQUIRE(serial.size() > 0U);
 
-    for (const std::int32_t threads : {1, 2, 4}) {
-      for (const Output::Index chunk : {1U, 3U, 8U, 17U, 64U}) {
-        Output parallel;
-        const auto parallelPool = std::make_shared<BoundedMemoryResource>();
-        parallel.setMemoryPool(parallelPool);
-        parallel.prepare(fixture.sources.size());
-        detail::TaskArena cpuArena{threads};
-        Cpu cpu{cpuArena};
-        cpu.setMemoryPool(parallelPool);
-        const auto status = cpu.run(parallel, chunk, stage);
-        BOOST_REQUIRE_MESSAGE(status == StageStatus::kComplete, "vertex source " << static_cast<std::int32_t>(vertexSource) << ", threads " << threads << ", chunk " << chunk);
-        BOOST_TEST_INFO("vertex source " << static_cast<std::int32_t>(vertexSource) << ", threads " << threads << ", chunk " << chunk);
-        BOOST_TEST(sameStageOutput(parallel, serial));
-      }
-    }
+    BOOST_TEST_CONTEXT("vertex source " << static_cast<std::int32_t>(vertexSource)) { checkCpuSchedules(stage, serial, {1U, 3U, 8U, 17U, 64U}); }
   }
 }
 

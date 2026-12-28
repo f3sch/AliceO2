@@ -336,24 +336,7 @@ struct TripletStageChecks {
     checkOutputOrder(*mParameters, *mTracklets, permutation, serial);
   }
 
-  void checkBackends() const
-  {
-    const auto theStage = stage(permutation);
-    for (const std::int32_t threads : {1, 2, 4}) {
-      for (const Triplets::Index chunk : {1U, 2U, 3U, 7U, 16U}) {
-        Triplets parallel;
-        const auto parallelPool = std::make_shared<BoundedMemoryResource>();
-        parallel.setMemoryPool(parallelPool);
-        parallel.prepare(permutation.size());
-        detail::TaskArena cpuArena{threads};
-        CpuStage<TripletT> cpu{cpuArena};
-        cpu.setMemoryPool(parallelPool);
-        BOOST_REQUIRE(cpu.run(parallel, chunk, theStage) == StageStatus::kComplete);
-        BOOST_TEST_INFO("threads " << threads << ", chunk " << chunk);
-        BOOST_TEST(sameStageOutput(parallel, serial));
-      }
-    }
-  }
+  void checkBackends() const { checkCpuSchedules(stage(permutation), serial, {1U, 2U, 3U, 7U, 16U}); }
 
  private:
   [[nodiscard]] TripletStage<Layout> stage(const PermutationT& order) const { return {*mParameters, *mSources, *mFrame, *mTracklets, mTargetBounds, order.data(), bounds}; }
