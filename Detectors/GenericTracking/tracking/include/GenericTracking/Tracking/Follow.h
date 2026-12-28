@@ -858,7 +858,7 @@ class FollowStage : private follow::RateInputs<Rate>
       if (stepFound && branch.uncertain) {
         std::uint32_t next = ClusterList<kMaxClusters>::kNoCluster;
         Scalar witness = 0.F;
-        stepFound = confirmation(branch, box, direction, child, next, witness, WorkCounter::kFollowUpdates, group);
+        stepFound = confirmation(branch, box, direction, child, next, witness, group);
         if (!stepFound) {
           end = FollowEnd::kHoles;
           break;
@@ -889,7 +889,7 @@ class FollowStage : private follow::RateInputs<Rate>
         std::uint32_t next = ClusterList<kMaxClusters>::kNoCluster;
         Scalar witness = 0.F;
         const bool found = widenForKink(retry, box, targets[0], direction) && nominal(retry, box, direction, targets, nTargets, kinked, follow::NoObserver{}, group);
-        bool confirmed = found && confirmation(retry, box, direction, kinked, next, witness, WorkCounter::kFollowUpdates, group);
+        bool confirmed = found && confirmation(retry, box, direction, kinked, next, witness, group);
         if (found && !confirmed && direction == PropagationDirection::kBackward) {
           Branch ahead = retry;
           auto aheadBox = box;
@@ -1274,16 +1274,16 @@ class FollowStage : private follow::RateInputs<Rate>
   /// The nominal pass of a step of \a branch as a confirmation sees it
   /// (`overTargets`): the first target with a row in the gate gives
   /// \a witness, its smallest chi2, the row breaking ties. Whether it found
-  /// one; its updates count on \a counter. The lanes of \a group search a
+  /// one; its updates count as the follow's. The lanes of \a group search a
   /// window each its own rows, and agree on the best after it.
   template <typename Group>
-  [[nodiscard]] GPUhdi() bool witnessOf(Branch& branch, const TimeEstPS& box, PropagationDirection direction, const follow::Target* targets, std::uint32_t nTargets, follow::Witness& witness, WorkCounter counter, const Group& group) const
+  [[nodiscard]] GPUhdi() bool witnessOf(Branch& branch, const TimeEstPS& box, PropagationDirection direction, const follow::Target* targets, std::uint32_t nTargets, follow::Witness& witness, const Group& group) const
   {
     return overTargets(branch, box, direction, targets, nTargets, follow::NoObserver{}, [&](const follow::Target& target, const CandidateWindow& window, const detail::StepMaterial& traversed, [[maybe_unused]] bool& refused) {
       follow::Witness own;
       const FollowSearchScope searchCounts{FollowSearch::kWitness, target.layer, direction, window.phiHalfWidth, window.secondHalfWidth};
       follow::visit<false, Shape, Rate>(
-        context(), branch.state, branch.factors, 0.F, 0.F, target.layer, direction, window, traversed, 0U, counter, group,
+        context(), branch.state, branch.factors, 0.F, 0.F, target.layer, direction, window, traversed, 0U, WorkCounter::kFollowUpdates, group,
         [&](std::uint32_t /*row*/, [[maybe_unused]] StepOutcome outcome, Scalar /*chi2*/) {
           if constexpr (Rate) {
             refused = refused || outcome == StepOutcome::kRate;
@@ -1320,7 +1320,7 @@ class FollowStage : private follow::RateInputs<Rate>
   {
     std::uint32_t next = ClusterList<kMaxClusters>::kNoCluster;
     Scalar witness = 0.F;
-    const bool confirmed = confirmation(branch, box, direction, taken, next, witness, WorkCounter::kFollowUpdates, group);
+    const bool confirmed = confirmation(branch, box, direction, taken, next, witness, group);
     const Scalar key = confirmed ? taken.chi2 + witness : taken.chi2;
     observe.lookaheadConfirmation(taken.row, taken.chi2, next, witness);
     const bool better = best.child.row == ClusterList<kMaxClusters>::kNoCluster || (confirmed != best.confirmed ? confirmed : follow::beats(taken.row, key, follow::Witness{.row = best.child.row, .chi2 = best.key}));
@@ -1333,10 +1333,10 @@ class FollowStage : private follow::RateInputs<Rate>
 
   /// What confirms \a taken, a row passing the gate from \a branch: the
   /// next step's row by the nominal pass from past it, into \a next and
-  /// \a chi2, its updates counted on \a counter. Whether it does. The lanes
+  /// \a chi2, its updates counted as the follow's. Whether it does. The lanes
   /// of \a group together.
   template <typename Group>
-  [[nodiscard]] GPUhdi() GPUAlwaysInline() bool confirmation(const Branch& branch, const TimeEstPS& box, PropagationDirection direction, const Child& taken, std::uint32_t& next, Scalar& chi2, WorkCounter counter, const Group& group) const
+  [[nodiscard]] GPUhdi() GPUAlwaysInline() bool confirmation(const Branch& branch, const TimeEstPS& box, PropagationDirection direction, const Child& taken, std::uint32_t& next, Scalar& chi2, const Group& group) const
   {
     Branch probe = branch;
     auto probeBox = box;
@@ -1347,7 +1347,7 @@ class FollowStage : private follow::RateInputs<Rate>
       return false;
     }
     follow::Witness witness;
-    if (!witnessOf(probe, probeBox, direction, targets, nTargets, witness, counter, group)) {
+    if (!witnessOf(probe, probeBox, direction, targets, nTargets, witness, group)) {
       return false;
     }
     next = witness.row;

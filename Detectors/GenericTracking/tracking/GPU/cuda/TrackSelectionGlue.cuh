@@ -90,7 +90,8 @@ template <std::size_t K>
   if (!counts.allocate(arena, std::size_t{nRanked} + 1U, ArenaEnd::kScratch) || !offsets.allocate(arena, std::size_t{nRanked} + 1U, ArenaEnd::kScratch)) {
     return StageStatus::kOutOfMemory;
   }
-  algorithms::forEach(runtime, stream, nRanked, detail::RankCounts{.count = count, .ranked = ranked, .counts = counts.data()});
+  const detail::ClustersOfRank clustersOf{.count = count, .ranked = ranked};
+  algorithms::forEach(runtime, stream, nRanked, detail::RankCounts{.clusters = clustersOf, .counts = counts.data()});
   Index holders = 0U;
   StageStatus status = algorithms::scanCounts(runtime, arena, stream, counts.data(), offsets.data(), nRanked, holders);
   ++readbacks;
@@ -112,7 +113,6 @@ template <std::size_t K>
   if (status != StageStatus::kComplete) {
     return status;
   }
-  const detail::ClustersOfRank clustersOf{.count = count, .ranked = ranked};
   algorithms::forEach(runtime, stream, holders, detail::MarkHolders<K>{.keys = std::as_const(sorted).data(), .clusters = clustersOf, .rowFirst = rowFirst.data(), .lengthFirst = lengthFirst.data()});
   status = algorithms::inclusiveScan(runtime, arena, stream, std::as_const(rowFirst).data(), begin.data(), holders, algorithms::MaxOf{});
   if (status != StageStatus::kComplete) {
