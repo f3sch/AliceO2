@@ -111,7 +111,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1999,27 +1998,16 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
   // its other cuts took (`ThreeBodyMassBinRecord`).
   auto& threeBodies = truth.threeBodies;
   const auto& threeBodyOfLeg = truth.threeBodyOfLeg;
-  // The seed kinds as the secondary vertexing makes them (the three-body
-  // channels' first two species, in their first channel's order), each
-  // kind's channels; per channel its kind and its bit in a seed's channels.
-  std::vector<std::pair<Species, Species>> seedKinds;
-  std::vector<std::vector<std::uint32_t>> kindChannels;
+  // The seed kinds; per channel its kind and its bit in a seed's channels.
+  const auto seedKinds = secondarySeedKinds(channels);
   std::vector<std::uint32_t> kindOf(nChannels, 0U);
   std::vector<std::uint32_t> seedBit(nChannels, 0U);
-  for (std::uint32_t c = 0; c < nChannels; ++c) {
-    if (!channels[c].threeBody()) {
-      continue;
+  for (std::uint32_t k = 0; k < seedKinds.size(); ++k) {
+    for (std::uint32_t bit = 0; bit < seedKinds[k].channels.size(); ++bit) {
+      const auto c = seedKinds[k].channels[bit];
+      kindOf[c] = k;
+      seedBit[c] = bit;
     }
-    const std::pair<Species, Species> kind{channels[c].hypothesis.species[0], channels[c].hypothesis.species[1]};
-    auto found = std::ranges::find(seedKinds, kind);
-    if (found == seedKinds.end()) {
-      seedKinds.push_back(kind);
-      kindChannels.emplace_back();
-      found = seedKinds.end() - 1;
-    }
-    kindOf[c] = static_cast<std::uint32_t>(found - seedKinds.begin());
-    seedBit[c] = static_cast<std::uint32_t>(kindChannels[kindOf[c]].size());
-    kindChannels[kindOf[c]].push_back(c);
   }
   std::vector<std::atomic<std::uint64_t>> threeBodyBins(std::size_t{2U} * nChannels * kThreeBodyBins);
   const auto fillBin = [&](std::uint32_t c, std::uint32_t quantity, double value) { threeBodyBins[(((2U * c) + quantity) * kThreeBodyBins) + threeBodyBinOf(value)].fetch_add(1U, std::memory_order_relaxed); };
@@ -2043,18 +2031,10 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
   // A seed's mass and its positive's qT at the start under channel \a c.
   const auto seedValuesOf = [&](const SecondarySeed& seed, std::uint32_t c) {
     const auto& h = hypotheses[c];
-    const auto& a = seed.pPositive;
-    const auto& b = seed.pNegative;
-    const Vec3D total{a[0] + b[0], a[1] + b[1], a[2] + b[2]};
-    const double m1 = massOf(h.species[0]);
-    const double m2 = massOf(h.species[1]);
-    const double energy = std::sqrt(dotOf(a, a) + (m1 * m1)) + std::sqrt(dotOf(b, b) + (m2 * m2));
-    const double p = std::sqrt(dotOf(total, total));
-    const double along = p > 0. ? dotOf(a, total) / p : 0.;
-    return std::pair<float, float>{static_cast<float>(std::sqrt(std::max((energy * energy) - dotOf(total, total), 0.))), static_cast<float>(std::sqrt(std::max(dotOf(a, a) - (along * along), 0.)))};
+    return massAndQTOf<2>({seed.pPositive, seed.pNegative}, {massOf(h.species[0]), massOf(h.species[1])}, 0U);
   };
   const auto onSeedCut = [&](const SeedCandidate& seed) {
-    for (const auto c : kindChannels[seed.kind]) {
+    for (const auto c : seedKinds[seed.kind].channels) {
       const auto cut = seedCut(seed, svCuts.channels[c]);
       if (cut == SecondaryVertexCut::kPassed || cut == SecondaryVertexCut::kMass) {
         fillBin(c, 0U, static_cast<double>(seed.mass) - (hypotheses[c].massGeV - static_cast<double>(massOf(hypotheses[c].species[2]))));
@@ -2104,7 +2084,9 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
     auto& record = threeBodyKept[slice].emplace_back();
     record.timeframe = event.timeframe;
     record.channel = static_cast<std::uint8_t>(candidate.channel);
-    std::tie(record.seedMass, record.seedQT) = seedValuesOf(*candidate.seed, candidate.channel);
+    const auto seedValues = seedValuesOf(*candidate.seed, candidate.channel);
+    record.seedMass = seedValues.mass;
+    record.seedQT = seedValues.qT;
     record.preMass = candidate.mass;
     record.qT = candidate.qT;
     record.preFlight = candidate.flight;

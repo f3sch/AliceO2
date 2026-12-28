@@ -226,6 +226,40 @@ struct SecondaryVertexChannel {
   return species;
 }
 
+/// A seed kind: the species pair of some three-body channels' first two
+/// tracks, those channels (bit k of a seed's `channels` is the k-th) and
+/// those of each third-track charge (0 positive, 1 negative) as bits.
+struct SecondarySeedKind {
+  Species positive = Species::kPion;
+  Species negative = Species::kPion;
+  std::vector<std::uint32_t> channels;
+  std::array<std::uint32_t, 2> byCharge{};
+};
+
+/// \a channels' seed kinds, in their first channel's order.
+/// std::invalid_argument for one of more channels than a seed has bits.
+[[nodiscard]] inline std::vector<SecondarySeedKind> secondarySeedKinds(std::span<const SecondaryVertexChannel> channels)
+{
+  std::vector<SecondarySeedKind> kinds;
+  for (std::uint32_t c = 0; c < channels.size(); ++c) {
+    if (!channels[c].threeBody()) {
+      continue;
+    }
+    const auto& h = channels[c].hypothesis;
+    auto kind = std::ranges::find_if(kinds, [&](const SecondarySeedKind& k) { return k.positive == h.species[0] && k.negative == h.species[1]; });
+    if (kind == kinds.end()) {
+      kinds.push_back({.positive = h.species[0], .negative = h.species[1], .channels = {}, .byCharge = {}});
+      kind = kinds.end() - 1;
+    }
+    if (kind->channels.size() >= 32U) {
+      throw std::invalid_argument("secondary vertexing: more than 32 three-body channels of one seed kind");
+    }
+    kind->byCharge[h.charges[2] > 0 ? 0 : 1] |= 1U << static_cast<std::uint32_t>(kind->channels.size());
+    kind->channels.push_back(c);
+  }
+  return kinds;
+}
+
 /// The tracks in groups (see the file's comment): per group its point and two
 /// lists, its positive (0) and its negative (1) tracks, each in the order of
 /// their first group, then track; per track the range of its groups. A
@@ -531,11 +565,10 @@ struct CascadeFit {
 };
 
 /// A three-body decay's seed (`seedCut`): two tracks at their start, the
-/// three's, under one seed kind (the species pair of the three-body
-/// channels' first two tracks). Kept (`SecondarySeed`) where some channel of
-/// its kind takes it.
+/// three's, under one seed kind (`SecondarySeedKind`). Kept (`SecondarySeed`)
+/// where some channel of its kind takes it.
 struct SeedCandidate : LegsAtStart {
-  std::uint32_t kind = 0U;     ///< its seed kind
+  std::uint32_t kind = 0U;     ///< in the seed kinds (`secondarySeedKinds`)
   std::uint32_t channels = 0U; ///< bit k: its kind's channel k took it (`seedCut`)
 };
 
@@ -1180,33 +1213,13 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
   // negative), in channel order.
   std::vector<std::uint32_t> pairChannels;
   std::vector<std::array<std::vector<std::uint32_t>, 2>> takers(nChannels);
-  // The seed kinds: the species pairs of the three-body channels' first two
-  // tracks, each with its channels (bit k of a seed's `channels` is its k-th)
-  // and those of each third-track charge (0 positive, 1 negative) as bits.
-  struct SeedKind {
-    Species positive = Species::kPion;
-    Species negative = Species::kPion;
-    std::vector<std::uint32_t> channels;
-    std::array<std::uint32_t, 2> byCharge{};
-  };
-  std::vector<SeedKind> seedKinds;
+  const auto seedKinds = secondarySeedKinds(channels);
   for (std::uint32_t c = 0; c < nChannels; ++c) {
     const auto& h = channels[c].hypothesis;
     if (channels[c].pair()) {
       pairChannels.push_back(c);
     } else if (channels[c].cascade()) {
       takers[h.composites[0]][h.charges[0] > 0 ? 0 : 1].push_back(c);
-    } else {
-      auto kind = std::ranges::find_if(seedKinds, [&](const SeedKind& k) { return k.positive == h.species[0] && k.negative == h.species[1]; });
-      if (kind == seedKinds.end()) {
-        seedKinds.push_back({.positive = h.species[0], .negative = h.species[1], .channels = {}, .byCharge = {}});
-        kind = seedKinds.end() - 1;
-      }
-      if (kind->channels.size() >= 32U) {
-        throw std::invalid_argument("secondary vertexing: more than 32 three-body channels of one seed kind");
-      }
-      kind->byCharge[h.charges[2] > 0 ? 0 : 1] |= 1U << static_cast<std::uint32_t>(kind->channels.size());
-      kind->channels.push_back(c);
     }
   }
   const auto entryOf = [&](std::uint32_t track, Species species) { return table.entryOf(track, static_cast<std::uint8_t>(table.speciesIndex(species))); };
