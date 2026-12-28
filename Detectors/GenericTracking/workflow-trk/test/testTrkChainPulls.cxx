@@ -14,7 +14,7 @@
 ///        and the TRK's readout frames, and on to FT3's discs.
 ///
 /// The chains are made as testDiscChainPulls.cxx makes its own: a straight
-/// line from the origin picks the first VD sensor, then the helix crosses the
+/// line from the beam axis picks the first VD sensor, then the helix crosses the
 /// barrel layer by layer at 2 T -- or, forward, the VD, the ML layers it still
 /// reaches and the +z discs: each step goes to the layer it crosses first --
 /// scattering on each step's material as the fit takes it
@@ -443,8 +443,6 @@ const Scans* scans()
 
 } // namespace
 
-/// A tangent plane is right-handed, radial and touches its sensor where its
-/// angle says, at loc0 = radius * angle.
 /// Every one of the 12 VD sensors: the plane a measurement's unrolled
 /// coordinates name contains that point of the sensor.
 BOOST_AUTO_TEST_CASE(EveryPetalPlacesItsMeasurements)

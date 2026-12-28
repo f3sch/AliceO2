@@ -18,13 +18,10 @@
 /// determined. testKFTrackFitter's pull tests
 /// run on the barrel, where q/p is well determined; these run where it is not.
 ///
-/// The chains are generated as `BarrelChain` in testKFTrackFitter.cxx does:
-/// a straight line from the origin picks the first disc's sensor, then the
-/// helix scatters at every sensor but the last as a thin scatterer carrying
-/// the material of the step outward of it -- the Highland theta0 of the chord
-/// in `UniformMaterial`, which is the fit's own model -- and truth[0] is the
-/// state on the vertex side of the first sensor, which the inward pass
-/// estimates. Only the positions are smeared.
+/// A straight line from the origin picks the first disc's sensor, then the
+/// helix crosses disc by disc, scattering on each step's material as the fit
+/// takes it (`SensorChain::kickStep`); truth[0], the state on the first
+/// sensor, is what the inward pass estimates. Only the positions are smeared.
 ///
 /// They run on the MFT's placed faces, with `GTRK_ALICE_GEOMETRY` naming an
 /// o2sim geometry file.

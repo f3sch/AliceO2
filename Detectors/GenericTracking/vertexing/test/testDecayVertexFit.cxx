@@ -1457,12 +1457,10 @@ BOOST_AUTO_TEST_CASE(AHelixPointingThroughMaterialHasTheTruthsCovariance)
   // Pointed back from its exact state there at the exact origin, the
   // crossing's residuals over the pointing's covariance (the material's
   // scattering and straggling alone) are unit pulls, and the chi2's mean is
-  // its two degrees of freedom: a mean within 0.07 (three of its standard
-  // errors at 2000 tracks), a width within 0.05, the chi2's mean within
-  // 0.15. The loss bends the helix the more the further from the vertex; a
-  // momentum not regained shifts the crossing across the beam by the
-  // charge's sign: the pull across, times it, over both charges within
-  // three of its standard errors.
+  // its two degrees of freedom, each within five of its standard errors. The
+  // loss bends the helix the more the further from the vertex; a momentum not
+  // regained shifts the crossing across the beam by the charge's sign: the
+  // mean of the pull across times it, over both charges, is 0.
   using namespace test::truth;
   using Barrel = detectors::ToyBarrel8;
   constexpr double kXiMass = 1.32171; // PDG 2024, the truth's own
