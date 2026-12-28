@@ -5502,7 +5502,7 @@ class CompleteAnatomy
   /// sensors' area [1/cm2]: the follow's own (`follow::layerDensity`).
   [[nodiscard]] double layerDensity(LayerID layer, const CandidateWindow& window) const
   {
-    return static_cast<double>(follow::layerDensity(mLayerRows->view(), layer, window));
+    return static_cast<double>(follow::layerDensity(mLayerRows->view(), layer, window)); // NOLINT(bugprone-unchecked-optional-access): made by the study that asks, or the one before it
   }
 
   /// The innovation of \a measurement against the prediction \a predicted
@@ -7485,15 +7485,15 @@ class CompleteAnatomy
           const auto clusters = fitMeasurements(propagator, geometry, detail::LinkSteps{}, RowChain<Det>{.frame = &frame, .rows = chain.data()}, static_cast<std::int32_t>(chain.size()), kinkBudget(parameters));
           std::array<BoundTrackState, 3> predicted{};
           std::array<bool, 3> ok{};
-          CovarianceFactors factors;
-          ok[0] = followStepTo(propagator, parameters, geometry, input, inputFactors, plane, PropagationDirection::kBackward, predicted[0], factors);
+          CovarianceFactors predictedFactors;
+          ok[0] = followStepTo(propagator, parameters, geometry, input, inputFactors, plane, PropagationDirection::kBackward, predicted[0], predictedFactors);
           if (ok[0]) {
-            covarianceFromFactors(factors, predicted[0].cov);
+            covarianceFromFactors(predictedFactors, predicted[0].cov);
           }
           if (clusters.status == PropagationStatus::kOk) {
-            ok[1] = follow::transportCandidate(propagator, geometry, detail::LinkSteps{}, plane, PropagationDirection::kBackward, clusters.state, factorCovariance(clusters.state.cov), predicted[1], factors);
+            ok[1] = follow::transportCandidate(propagator, geometry, detail::LinkSteps{}, plane, PropagationDirection::kBackward, clusters.state, factorCovariance(clusters.state.cov), predicted[1], predictedFactors);
             if (ok[1]) {
-              covarianceFromFactors(factors, predicted[1].cov);
+              covarianceFromFactors(predictedFactors, predicted[1].cov);
               predicted[2] = predicted[1];
               ok[2] = updateWithBeamLine(propagator, parameters, plane, pairPointAt(frame.measurements(), row), predicted[2]).ok;
             }

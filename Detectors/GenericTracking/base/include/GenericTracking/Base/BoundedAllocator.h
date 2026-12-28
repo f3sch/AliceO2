@@ -105,7 +105,7 @@ struct Unwritten {
   /// For `std::vector::insert` to compile: it assigns values where it inserts
   /// before old elements, never at the end.
   template <typename T>
-  operator T() const // NOLINT(google-explicit-constructor,hicpp-explicit-conversions): insert assigns them so
+  operator T() const // NOLINT(cppcoreguidelines-explicit-constructor,misc-explicit-constructor): insert assigns them so
   {
     return T{};
   }
@@ -122,11 +122,11 @@ class BoundedAllocator : public std::pmr::polymorphic_allocator<T>
   using Base::Base;
   BoundedAllocator() noexcept = default;
   template <typename U>
-  BoundedAllocator(const std::pmr::polymorphic_allocator<U>& other) noexcept : Base{other.resource()} // NOLINT(google-explicit-constructor,hicpp-explicit-conversions): converts as its base does
+  BoundedAllocator(const std::pmr::polymorphic_allocator<U>& other) noexcept : Base{other.resource()} // NOLINT(cppcoreguidelines-explicit-constructor,misc-explicit-constructor): converts as its base does
   {
   }
 
-  [[nodiscard]] BoundedAllocator select_on_container_copy_construction() const { return {}; }
+  [[nodiscard]] BoundedAllocator select_on_container_copy_construction() const { return {}; } // NOLINT(readability-identifier-naming): std::allocator_traits' name
 
   /// The base's is deprecated.
   template <typename U>

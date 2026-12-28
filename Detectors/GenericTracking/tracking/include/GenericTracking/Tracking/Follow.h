@@ -777,7 +777,7 @@ class FollowStage : private follow::RateInputs<Rate>
     follow::Target targets[follow::maxDegree<Det>];
     const std::uint32_t nTargets = targetsOf(state, direction, targets);
     for (std::uint32_t t = 0; t < nTargets; ++t) {
-      const auto& target = targets[t];
+      const auto& target = targets[t]; // NOLINT(clang-analyzer-security.ArrayBound): `targetsOf` fills at most maxDegree<Det>, which the analyzer does not follow
       if (target.layer != layer) {
         continue;
       }
@@ -1093,7 +1093,8 @@ class FollowStage : private follow::RateInputs<Rate>
       if constexpr (follow::maxDegree<Det> > 1U) {
         follow::insertTarget(targets, 0U, nTargets, target);
       } else {
-        targets[nTargets++] = target;
+        targets[0] = target;
+        nTargets = 1U;
       }
     }
     return nTargets;

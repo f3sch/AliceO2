@@ -251,7 +251,7 @@ struct FrameFixture {
         columns.varRPhi[row] = variance.rPhi;
         fillLocal(columns, i, row);
       });
-    frame = std::make_unique<TimeFrame<Det>>(measurementView(columns), geometry, std::span<const std::uint32_t>{offsets});
+    frame = std::make_unique<TimeFrame<Det>>(measurementView(columns), geometry, std::span<const std::uint32_t>{offsets}); // NOLINT(cppcoreguidelines-prefer-member-initializer): of the rows placed above
   }
 
   /// The row input \a logical was placed in.

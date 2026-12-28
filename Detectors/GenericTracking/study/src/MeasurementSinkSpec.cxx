@@ -1943,9 +1943,9 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
   // Every lacking cluster free: `kWhyFree` + the FunnelStage the chain was lost at.
   enum Why : std::uint8_t { kWhyBelowFloor,
                             kWhyTaken,
-                            kWhyFree,
-                            kWhyFreeLater = kWhyFree + static_cast<std::uint8_t>(FunnelStage::kFound),
-                            kWhys };
+                            kWhyFree };
+  constexpr std::size_t kWhyFreeLater = kWhyFree + static_cast<std::size_t>(FunnelStage::kFound);
+  constexpr std::size_t kWhys = kWhyFreeLater + 1U;
   constexpr std::array<const char*, kWhys> kWhyNames{"below the iteration's floors", "a lacking cluster taken by another track", "free, chain lost at tracklets", "free, at triplets", "free, at neighbours", "free, at roads", "free, at the road fit", "free, in the selection", "free, not in the funnel"};
   std::array<std::uint64_t, kWhys> whys{};
   std::array<std::array<std::uint64_t, 3>, kWhys> whysByPt{}; // below 0.3 GeV, 0.3-1, above 1

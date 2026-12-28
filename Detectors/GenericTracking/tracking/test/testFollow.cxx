@@ -50,9 +50,7 @@ namespace
 {
 using toybarrel8::fittedRows;
 using toybarrel8::followParameters;
-using toybarrel8::followTrack;
 using toybarrel8::HeldOccupancy;
-using toybarrel8::inwardStarts;
 using toybarrel8::toyCells;
 
 Scalar phiDifference(Scalar a, Scalar b) { return o2::gpu::CAMath::Abs(o2::math_utils::detail::toPMPi<Scalar>(a - b)); }

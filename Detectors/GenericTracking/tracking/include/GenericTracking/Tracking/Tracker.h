@@ -703,8 +703,8 @@ class Tracker
   [[nodiscard]] StageStatus matchInactive(const Frame& frame, const TimeframePlan<Det>& plan, std::uint32_t& matches)
   {
     auto status = mMatch.run(spreadForEach(), mIterations.data(), frame, *mGeometry, mPropagator, std::as_const(mRefit).tracks(), std::span<std::uint8_t>{mUsed}, plan.layerMaxWidthPS);
-    auto matched = mMatch.matched();
-    BoundedVector<TrackRow> kept{mMemoryPool.get()};
+    auto matched = mMatch.matched();                 // NOLINT(misc-const-correctness): written under if constexpr, which the check does not see
+    BoundedVector<TrackRow> kept{mMemoryPool.get()}; // NOLINT(misc-const-correctness): as matched
     if constexpr (Detector<Det>::inactiveLayers != 0U) {
       if (mClusterJudgeModels && status == StageStatus::kComplete) {
         status = mClusterJudge.refuse(forEachIn(1U), [&](std::uint32_t iteration) { return judging(iteration, frame, plan, mUsed.data()); }, *mClusterJudgeModels, std::as_const(mRefit).tracks(), matched, std::span<std::uint8_t>{mUsed}, kept);

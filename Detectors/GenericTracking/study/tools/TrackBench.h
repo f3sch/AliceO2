@@ -1348,8 +1348,9 @@ inline std::map<LayerID, std::int64_t> frameShifts(const study::TrackingInput& i
     if (shifts.contains(layer)) {
       continue;
     }
+    const auto source = commonStart(input, truth, from, layer);
     const auto target = commonStart(input, truth, to, layer);
-    shifts[layer] = target ? static_cast<std::int64_t>(*target) - static_cast<std::int64_t>(*commonStart(input, truth, from, layer)) : layer0;
+    shifts[layer] = source && target ? static_cast<std::int64_t>(*target) - static_cast<std::int64_t>(*source) : layer0;
   }
   return shifts;
 }

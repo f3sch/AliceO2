@@ -96,7 +96,7 @@ template <typename Use>
 void sweep(const Use& use)
 {
   boost::random::mt19937_64 rng(20260928);
-  boost::random::uniform_real_distribution<double> uniform(0., 1.);
+  const boost::random::uniform_real_distribution<double> uniform(0., 1.);
   const auto sample = [&](double low, double high) { return low + (high - low) * uniform(rng); };
   for (std::int32_t trial = 0; trial < kSweepTrials; ++trial) {
     const double phi = sample(-kPi<double>, kPi<double>);

@@ -1004,8 +1004,9 @@ class DecayVertexFitter
       // G's rows: F g = -C's row; F's rows in its order are lower triangular
       // up to its rank, its columns from there on zero (`semidefiniteFactor`).
       for (std::uint32_t a = 0; a < 6; ++a) {
-        const double* cross = mSpace.scratch.innermostCross + (a * c);
-        double* g = gain + (a * c);
+        const std::uint32_t row = a * c;
+        const double* cross = mSpace.scratch.innermostCross + row;
+        double* g = gain + row;
         decay_fit_detail::fillN(g, c, 0.);
         for (std::uint32_t i = 0; i < c; ++i) {
           const std::uint32_t r = mSpace.factorOrder[i];

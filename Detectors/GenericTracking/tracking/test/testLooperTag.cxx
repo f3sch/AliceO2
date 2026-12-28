@@ -74,7 +74,7 @@ Hit hitOn(const OriginHelix& helix, LayerID layer, bool back, std::uint32_t turn
   const double reach = 0.25 * std::min(out, turn - (2. * out));
   const auto hit = toybarrel8::hitBetween(helix, layer, crossing - reach, crossing + reach, test::kToyTrackTimeNS);
   BOOST_REQUIRE_MESSAGE(hit, "no sensor crossed");
-  return *hit;
+  return *hit; // NOLINT(bugprone-unchecked-optional-access): BOOST_REQUIRE checks it, which the check does not model
 }
 
 /// The looper of the file's description, its charge's sign \a sign.

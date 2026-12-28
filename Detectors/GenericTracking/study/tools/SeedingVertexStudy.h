@@ -45,13 +45,13 @@
 #include "GenericTracking/Tracking/Measurement.h"
 #include "GenericTracking/Tracking/SeedingVertexStage.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
+#include "GenericTracking/Workflow/GridConfig.h"
+#include "GenericTracking/Workflow/RecoParam.h"
 #include "GenericTracking/Study/MCTruth.h"
 #include "GenericTracking/Study/SeedingVertexQA.h"
 #include "GenericTracking/Study/StudyHelpers.h"
 #include "GenericTracking/Study/TrackComparison.h"
 #include "GenericTracking/Study/Validation.h"
-#include "GenericTracking/Workflow/GridConfig.h"
-#include "GenericTracking/Workflow/RecoParam.h"
 
 #include <algorithm>
 #include <array>

@@ -201,9 +201,9 @@ template <std::int32_t N, typename G>
 [[nodiscard]] GPUhdi() bool crossToPlane(const FreeState<N, G>& from, const TrackingSurface& plane, double fieldScale, FreeState<N, G>& to, std::array<dual::Dual<N, double, G>, 2>& local)
 {
   using D = dual::Dual<N, double, G>;
-  const double nx = static_cast<double>(plane.normal[0]);
-  const double ny = static_cast<double>(plane.normal[1]);
-  const double nz = static_cast<double>(plane.normal[2]);
+  const auto nx = static_cast<double>(plane.normal[0]);
+  const auto ny = static_cast<double>(plane.normal[1]);
+  const auto nz = static_cast<double>(plane.normal[2]);
   const D& phi = from[3];
   const D& theta = from[4];
   const D sinTheta = sinOf(theta);

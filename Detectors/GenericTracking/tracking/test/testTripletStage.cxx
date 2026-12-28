@@ -161,16 +161,16 @@ struct MixedFixture : test::FrameFixture<Mixed> {
   static constexpr double kTime23 = 0.1;
   static constexpr double kTime28 = 0.2;
   static constexpr std::array<MixedHit, 10> kHits{{
-    {1, 0.2, 0.15, 2., 10.},
-    {2, 0.2, 0.15, 2., 10. + kTime12},
-    {3, 0.2, 0.15, 2., 10. + kTime12 + kTime23},
-    {1, 2.2, 1.3, 2.5, 10.},
-    {2, 2.2, 1.3, 2.5, 10. + kTime12},
-    {3, 2.2, 1.3, 2.5, 10. + kTime12 + kTime23},
-    {8, 2.2, 1.3, 2.5, 10. + kTime12 + kTime28},
-    {1, 4.5, 0.25, 2., 10.},
-    {2, 4.5, 0.25, 2., 35. + kTime12},
-    {3, 4.5, 0.25, 2., 60. + kTime12 + kTime23},
+    {.layer = 1, .phi0 = 0.2, .slope = 0.15, .ptGeV = 2., .timeNS = 10.},
+    {.layer = 2, .phi0 = 0.2, .slope = 0.15, .ptGeV = 2., .timeNS = 10. + kTime12},
+    {.layer = 3, .phi0 = 0.2, .slope = 0.15, .ptGeV = 2., .timeNS = 10. + kTime12 + kTime23},
+    {.layer = 1, .phi0 = 2.2, .slope = 1.3, .ptGeV = 2.5, .timeNS = 10.},
+    {.layer = 2, .phi0 = 2.2, .slope = 1.3, .ptGeV = 2.5, .timeNS = 10. + kTime12},
+    {.layer = 3, .phi0 = 2.2, .slope = 1.3, .ptGeV = 2.5, .timeNS = 10. + kTime12 + kTime23},
+    {.layer = 8, .phi0 = 2.2, .slope = 1.3, .ptGeV = 2.5, .timeNS = 10. + kTime12 + kTime28},
+    {.layer = 1, .phi0 = 4.5, .slope = 0.25, .ptGeV = 2., .timeNS = 10.},
+    {.layer = 2, .phi0 = 4.5, .slope = 0.25, .ptGeV = 2., .timeNS = 35. + kTime12},
+    {.layer = 3, .phi0 = 4.5, .slope = 0.25, .ptGeV = 2., .timeNS = 60. + kTime12 + kTime23},
   }};
 
   MixedFixture()
