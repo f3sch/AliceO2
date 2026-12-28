@@ -36,6 +36,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -100,72 +101,88 @@ const TrackingGeometry<Toy>& trackingGeometry()
   return *tracking;
 }
 
-/// The hits of a helix from the origin on the sensors it crosses, one per
-/// layer: on each layer the first sensor whose plane the helix meets inside
-/// the sensor's bounds, near where it crosses the layer's radius. The global
-/// position and the local one are the same point, and the time is the flight
-/// time from the origin at \a startNS, at the speed of light.
-template <DetectorLayout Toy = Det>
-std::vector<Hit> sensorHelixHits(double phi0, double slope, double ptGeV, double startNS = 10.)
-{
-  const auto& tracking = trackingGeometry<Toy>();
-  const double curvature = 1. / curvatureRadius(ptGeV, 20.);
-  const auto at = [&](double arc, double position[3]) {
+/// A helix from the origin: its direction, dip slope and signed curvature [1/cm].
+struct OriginHelix {
+  double phi0 = 0.;
+  double slope = 0.;
+  double curvature = 0.;
+
+  void at(double arc, double (&position)[3]) const
+  {
     const double direction = phi0 + (curvature * arc);
     position[0] = (std::sin(direction) - std::sin(phi0)) / curvature;
     position[1] = (std::cos(phi0) - std::cos(direction)) / curvature;
     position[2] = slope * arc;
-  };
+  }
+};
+
+/// \a helix's hit on the first sensor of \a layer whose plane it meets
+/// inside the sensor's bounds between the arcs \a begin and \a end; nothing if
+/// it meets none. The global position and the local one are the same point,
+/// and the time is the flight time from the origin at \a startNS, at the speed
+/// of light.
+template <DetectorLayout Toy = Det>
+std::optional<Hit> hitBetween(const OriginHelix& helix, LayerID layer, double begin, double end, double startNS)
+{
+  const auto& tracking = trackingGeometry<Toy>();
+  for (SensorID sensor = firstSensorOfLayer<Toy>(layer); sensor < firstSensorOfLayer<Toy>(static_cast<LayerID>(layer + 1)); ++sensor) {
+    const auto& surface = tracking.surface(sensor);
+    const auto height = [&](double arc) {
+      double position[3]{};
+      helix.at(arc, position);
+      double local[3];
+      surfaceToLocal(surface, position, local);
+      return local[2];
+    };
+    double low = begin;
+    double high = end;
+    if ((height(low) < 0.) == (height(high) < 0.)) {
+      continue;
+    }
+    for (std::int32_t i = 0; i < 100; ++i) {
+      const double middle = 0.5 * (low + high);
+      ((height(middle) < 0.) == (height(low) < 0.) ? low : high) = middle;
+    }
+    const double arc = 0.5 * (low + high);
+    double position[3]{};
+    helix.at(arc, position);
+    const Scalar global[3]{static_cast<Scalar>(position[0]), static_cast<Scalar>(position[1]), static_cast<Scalar>(position[2])};
+    Scalar local[3]{};
+    surfaceToLocal(surface, global, local);
+    if (!surface.bounds.isInside(local[0], local[1])) {
+      continue;
+    }
+    return Hit{
+      .point =
+        {
+          .layer = layer,
+          .x = global[0],
+          .y = global[1],
+          .z = global[2],
+          .r = static_cast<Scalar>(std::hypot(position[0], position[1])),
+          .phi = static_cast<Scalar>(to02PiOf(std::atan2(position[1], position[0]))),
+        },
+      .timeNS = startNS + (arc * std::hypot(1., helix.slope) / static_cast<double>(constants::physics::LightSpeedCm2NS)),
+      .surface = sensor,
+      .loc0 = local[0],
+      .loc1 = local[1],
+    };
+  }
+  return std::nullopt;
+}
+
+/// The hits of a helix from the origin on the sensors it crosses
+/// (`hitBetween`), one per layer, near where it crosses the layer's radius.
+template <DetectorLayout Toy = Det>
+std::vector<Hit> sensorHelixHits(double phi0, double slope, double ptGeV, double startNS = 10.)
+{
+  const OriginHelix helix{.phi0 = phi0, .slope = slope, .curvature = 1. / curvatureRadius(ptGeV, 20.)};
   std::vector<Hit> hits;
   for (std::uint32_t layer = 0; layer < static_cast<std::uint32_t>(Detector<Toy>::nLayers); ++layer) {
     const auto id = static_cast<LayerID>(layer);
-    const double radius = layerDistance<Toy>(id);
-    const double crossing = 2. * std::asin(0.5 * curvature * radius) / curvature;
-    const SensorID begin = firstSensorOfLayer<Toy>(id);
-    const SensorID end = firstSensorOfLayer<Toy>(static_cast<LayerID>(layer + 1));
-    for (SensorID sensor = begin; sensor < end; ++sensor) {
-      const auto& surface = tracking.surface(sensor);
-      const auto height = [&](double arc) {
-        double position[3]{};
-        at(arc, position);
-        double local[3];
-        surfaceToLocal(surface, position, local);
-        return local[2];
-      };
-      double low = 0.8 * crossing;
-      double high = 1.3 * crossing;
-      if ((height(low) < 0.) == (height(high) < 0.)) {
-        continue;
-      }
-      for (std::int32_t i = 0; i < 100; ++i) {
-        const double middle = 0.5 * (low + high);
-        ((height(middle) < 0.) == (height(low) < 0.) ? low : high) = middle;
-      }
-      const double arc = 0.5 * (low + high);
-      double position[3]{};
-      at(arc, position);
-      const Scalar global[3]{static_cast<Scalar>(position[0]), static_cast<Scalar>(position[1]), static_cast<Scalar>(position[2])};
-      Scalar local[3]{};
-      surfaceToLocal(surface, global, local);
-      if (!surface.bounds.isInside(local[0], local[1])) {
-        continue;
-      }
-      hits.push_back({
-        .point =
-          {
-            .layer = id,
-            .x = global[0],
-            .y = global[1],
-            .z = global[2],
-            .r = static_cast<Scalar>(std::hypot(position[0], position[1])),
-            .phi = static_cast<Scalar>(to02PiOf(std::atan2(position[1], position[0]))),
-          },
-        .timeNS = startNS + (arc * std::hypot(1., slope) / static_cast<double>(constants::physics::LightSpeedCm2NS)),
-        .surface = sensor,
-        .loc0 = local[0],
-        .loc1 = local[1],
-      });
-      break;
+    const double crossing = 2. * std::asin(0.5 * helix.curvature * layerDistance<Toy>(id)) / helix.curvature;
+    if (const auto hit = hitBetween<Toy>(helix, id, 0.8 * crossing, 1.3 * crossing, startNS)) {
+      hits.push_back(*hit);
     }
   }
   return hits;
