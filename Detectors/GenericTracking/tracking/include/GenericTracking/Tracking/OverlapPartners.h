@@ -344,7 +344,7 @@ struct ProposePartners {
     if (fit.failedPass == FitPass::kOutward) {
       return;
     }
-    const TimeEstPS box{.start = tracks.timePS[track], .width = tracks.widthPS[track]};
+    const auto box = timeBoxAt(tracks, track);
     const Scalar nSigma = sqrtOf(parameters->clusterChi2Max);
     for (std::uint8_t k = 0; k < count; ++k) {
       if (states.pass[k] == 0U) {

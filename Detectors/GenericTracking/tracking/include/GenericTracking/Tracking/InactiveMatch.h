@@ -167,7 +167,7 @@ struct Choose {
     const auto& from = geometry.planeOf(state);
     Scalar here[3]{};
     surfaceToGlobal(from, state.loc0(), state.loc1(), here);
-    const TimeEstPS box{.start = tracks.timePS[track], .width = tracks.widthPS[track]};
+    const auto box = timeBoxAt(tracks, track);
     const auto factors = factorCovariance(state.cov);
     std::uint32_t slot = 0U;
     for (std::uint64_t left = Detector<Det>::inactiveLayers; left != 0U; left &= left - 1U, ++slot) {
