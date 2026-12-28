@@ -262,6 +262,7 @@ BOOST_AUTO_TEST_CASE(TwoTreesKeptInOneSlotSwapOnce)
   tracks.resize(static_cast<std::uint32_t>(rows.size()));
   const auto view = tracks.view();
   for (std::uint32_t track = 0; track < tracks.size(); ++track) {
+    tracks.write(track, {});
     std::ranges::fill(view.clusters[track].index, Rows::kNoCluster);
     std::ranges::copy(rows[track], view.clusters[track].index);
     view.count[track] = static_cast<std::uint8_t>(rows[track].size());
@@ -270,6 +271,7 @@ BOOST_AUTO_TEST_CASE(TwoTreesKeptInOneSlotSwapOnce)
   }
   LooperTag<Det>::Ghosts ghosts;
   ghosts.resize(1U);
+  ghosts.write(0U, {});
   const auto ghostView = ghosts.view();
   ghostView.timePS[0] = 150U;
   ghostView.widthPS[0] = 10U;

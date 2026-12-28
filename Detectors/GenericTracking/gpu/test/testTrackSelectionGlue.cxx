@@ -77,7 +77,7 @@ std::vector<Record> generate(std::uint32_t count, std::uint32_t rows, bool diffe
       records.push_back(copy);
       continue;
     }
-    Record record;
+    Record record{};
     const auto clusters = length(random);
     std::vector<std::uint32_t> chosen;
     while (chosen.size() < clusters) {
@@ -102,12 +102,8 @@ std::unique_ptr<ToyBarrel8Records> columnsOf(const std::vector<Record>& records,
   auto columns = std::make_unique<ToyBarrel8Records>();
   columns->setMemoryResource(pool.get());
   columns->resize(static_cast<std::uint32_t>(records.size()));
-  const auto view = columns->view();
-  for (std::size_t i = 0; i < records.size(); ++i) {
-    view.clusters[i] = records[i].clusters;
-    view.count[i] = records[i].count;
-    view.chi2[i] = records[i].chi2;
-    view.kinks[i] = records[i].kinks;
+  for (std::uint32_t i = 0; i < records.size(); ++i) {
+    columns->write(i, records[i]);
   }
   return columns;
 }

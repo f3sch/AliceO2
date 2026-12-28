@@ -256,8 +256,8 @@ void scoreRecords(const TrackSelectionModel& model, const Records& records, std:
       offsets[rank + 1U] = offsets[rank] + records.count[ranked[rank]];
     }
     BoundedVector<std::uint64_t> keys(std::pmr::polymorphic_allocator<std::uint64_t>{pool});
-    keys.resize(offsets[nRanked]);
-    places.resize(std::size_t{nRanked} * K);
+    resizeBoundedVector(keys, offsets[nRanked]);
+    resizeBoundedVector(places, std::size_t{nRanked} * K);
     forEachTask(tasks(nRanked), [&](Index task) {
       for (Index rank = task * kScoreBatch; rank < std::min((task + 1U) * kScoreBatch, nRanked); ++rank) {
         const Index record = ranked[rank];

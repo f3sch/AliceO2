@@ -99,6 +99,7 @@ FollowTracks<Toy> fittedRows(const FixtureOf<Toy>& fixture, const std::vector<st
   FollowTracks<Toy> tracks;
   tracks.setMemoryResource(pool.get());
   tracks.resize(1U);
+  tracks.write(0U, {});
   const auto view = tracks.view();
   view.state[0] = fit.state;
   view.outwardState[0] = fit.outwardState;
