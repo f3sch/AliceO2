@@ -22,6 +22,8 @@
 #ifndef GTRK_BASE_COLUMNS_H_
 #define GTRK_BASE_COLUMNS_H_
 
+#include "GPUCommonDef.h"
+
 #include <memlayout/wrapper.h>
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS
@@ -42,6 +44,13 @@ template <template <template <class> class> class S>
 using ColumnsView = memlayout::Wrapper<S, memlayout::pointer, memlayout::Layout::soa>;
 template <template <template <class> class> class S>
 using ColumnsConstView = memlayout::Wrapper<S, memlayout::const_pointer, memlayout::Layout::soa>;
+
+/// The view of \a record alone, as columns of one element.
+template <template <template <class> class> class S>
+[[nodiscard]] GPUhdi() ColumnsView<S> viewOf(S<memlayout::value>& record)
+{
+  return record.apply([](auto&... field) { return ColumnsView<S>{S<memlayout::pointer>{&field...}}; });
+}
 
 // The owner on the host, not in a kernel's unit (GPUCA_GPUCODE_COMPILEKERNELS).
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS

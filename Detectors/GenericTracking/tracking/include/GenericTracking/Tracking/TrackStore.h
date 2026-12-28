@@ -227,9 +227,8 @@ struct CommittedTrack {
     C<std::uint8_t> addedOutward;
     C<std::uint8_t> addedInward;
     C<std::uint8_t> kinks;       ///< the inward pass's
-    C<std::uint8_t> kinkCluster; ///< its last kink's position among its layer rows; kNoKink without
+    C<std::uint8_t> kinkCluster; ///< its last kink's position among its layer rows; `TrackOf::kNoKink` without
   };
-  static constexpr std::uint8_t kNoKink = 0xFFU;
 };
 
 /// Track \a from's fields of \a tracks (a `TrackOf` view) into track \a to
@@ -706,8 +705,7 @@ class TrackStore
   {
     const auto mine = mTrackColumns.read(track);
     TrackRecord theirs{};
-    const typename TrackColumns::View one{CommittedTrack::RecordT<memlayout::pointer>{.state = &theirs.state, .outwardState = &theirs.outwardState, .timePS = &theirs.timePS, .widthPS = &theirs.widthPS, .chi2 = &theirs.chi2, .outwardChi2 = &theirs.outwardChi2, .ndf = &theirs.ndf, .status = &theirs.status, .iteration = &theirs.iteration, .addedOutward = &theirs.addedOutward, .addedInward = &theirs.addedInward, .kinks = &theirs.kinks, .kinkCluster = &theirs.kinkCluster}};
-    copyTrackFields(view, track, one, 0U);
+    copyTrackFields(view, track, viewOf<CommittedTrack::RecordT>(theirs), 0U);
     bool same = true;
     // Bit for bit is the comparison asked for: a column's bytes as stored.
     // NOLINTNEXTLINE(bugprone-suspicious-memory-comparison)

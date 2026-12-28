@@ -133,23 +133,7 @@ GPUhdi() void versionInputs(const TrackFitResult& fit, const ClusterList<maxChai
 {
   using Track = TrackOf<maxChainLayers<Det>>;
   typename Track::template RecordT<memlayout::value> record{};
-  const ColumnsView<Track::template RecordT> one{typename Track::template RecordT<memlayout::pointer>{
-    .state = &record.state,
-    .outwardState = &record.outwardState,
-    .timePS = &record.timePS,
-    .widthPS = &record.widthPS,
-    .chi2 = &record.chi2,
-    .outwardChi2 = &record.outwardChi2,
-    .ndf = &record.ndf,
-    .status = &record.status,
-    .clusters = &record.clusters,
-    .count = &record.count,
-    .iteration = &record.iteration,
-    .addedOutward = &record.addedOutward,
-    .addedInward = &record.addedInward,
-    .kinks = &record.kinks,
-    .kinkCluster = &record.kinkCluster,
-  }};
+  const auto one = viewOf<Track::template RecordT>(record);
   writeFit(one, 0U, fit, rows, static_cast<std::uint8_t>(count), box);
   record.addedOutward = static_cast<std::uint8_t>(outward);
   record.addedInward = static_cast<std::uint8_t>(inward);
