@@ -1085,6 +1085,18 @@ template <typename Trees>
   return own;
 }
 
+/// The entry of \a table with \a track's refit under \a species; none where it
+/// failed or was not asked for.
+template <DetectorLayout Det>
+[[nodiscard]] std::optional<std::uint32_t> goodRefit(const DaughterTable<Det>& table, std::uint32_t track, Species species)
+{
+  const auto e = table.entryOf(track, static_cast<std::uint8_t>(table.speciesIndex(species)));
+  if (e < 0 || table.view().status[static_cast<std::uint32_t>(e)] != PropagationStatus::kOk) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint32_t>(e);
+}
+
 /// Where MC V0 \a decay was lost (`FinderStage`): \a hypothesis its own; its
 /// own candidate's S^2 and point as the pairing recorded them; contributors
 /// lost unless \a combineContributors.
@@ -1092,7 +1104,6 @@ template <DetectorLayout Det>
 [[nodiscard]] FinderStage v0Stage(const TruthV0& decay, const DecayHypothesis& hypothesis, const LegTracks& legs, const TrackAssociation& association, const DaughterTable<Det>& table, bool combineContributors)
 {
   const auto& d = decay.record;
-  const auto entries = table.view();
   const auto positive = legs.trackOf.find(decay.legs[0]->id);
   const auto negative = legs.trackOf.find(decay.legs[1]->id);
   if (positive == legs.trackOf.end() || negative == legs.trackOf.end()) {
@@ -1102,9 +1113,7 @@ template <DetectorLayout Det>
   if (!combineContributors && (association.contributor(positive->second) || association.contributor(negative->second))) {
     return FinderStage::kContributor;
   }
-  const auto ePositive = table.entryOf(positive->second, static_cast<std::uint8_t>(table.speciesIndex(hypothesis.species[0])));
-  const auto eNegative = table.entryOf(negative->second, static_cast<std::uint8_t>(table.speciesIndex(hypothesis.species[1])));
-  if (ePositive < 0 || eNegative < 0 || entries.status[static_cast<std::uint32_t>(ePositive)] != PropagationStatus::kOk || entries.status[static_cast<std::uint32_t>(eNegative)] != PropagationStatus::kOk) {
+  if (!goodRefit(table, positive->second, hypothesis.species[0]) || !goodRefit(table, negative->second, hypothesis.species[1])) {
     return FinderStage::kRefitFailed;
   }
   if (!decay.formed) {
@@ -1133,7 +1142,6 @@ template <DetectorLayout Det>
 void writeLegTruth(DecayFinderDecayRecord& d, std::size_t slot, std::uint32_t t, std::span<const std::uint32_t> rows, const TreeParticle& daughter, Species species, const TruthEvent<Det>& event, const DaughterTable<Det>& table)
 {
   const auto& geometry = *event.geometry;
-  const auto entries = table.view();
   const auto particle = daughter.id;
   std::int32_t wrong = 0;
   for (const auto row : rows) {
@@ -1143,12 +1151,12 @@ void writeLegTruth(DecayFinderDecayRecord& d, std::size_t slot, std::uint32_t t,
   *leg.rows = static_cast<std::uint8_t>(std::min<std::size_t>(rows.size(), 255U));
   *leg.wrong = static_cast<std::uint8_t>(std::min(wrong, 255));
   *leg.layer = static_cast<std::uint8_t>(event.rows[rows.front()].layer);
-  const auto e = table.entryOf(t, static_cast<std::uint8_t>(table.speciesIndex(species)));
-  if (e < 0 || entries.status[static_cast<std::uint32_t>(e)] != PropagationStatus::kOk || event.hits == nullptr) {
+  const auto refit = goodRefit(table, t, species);
+  if (!refit || event.hits == nullptr) {
     return;
   }
   const double charge = particleCharge(daughter.pdg);
-  const auto& state = entries.state[static_cast<std::uint32_t>(e)];
+  const auto& state = table.view().state[*refit];
   const auto truth = stateTruth(geometry, *event.hits, *event.frame, state, particle, rows.front(), charge);
   if (!truth) {
     return;
@@ -2204,11 +2212,11 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
     const auto& hypothesis = hypotheses[charmFirst + k];
     decay_fit_detail::MomentumSum<double> sum;
     for (std::uint32_t slot = 0; slot < tracks.size(); ++slot) {
-      const auto e = table.entryOf(tracks[slot], static_cast<std::uint8_t>(table.speciesIndex(hypothesis.species[slot])));
-      if (e < 0 || entries.status[static_cast<std::uint32_t>(e)] != PropagationStatus::kOk) {
+      const auto refit = goodRefit(table, tracks[slot], hypothesis.species[slot]);
+      if (!refit) {
         return std::numeric_limits<double>::quiet_NaN();
       }
-      const auto& state = entries.state[static_cast<std::uint32_t>(e)];
+      const auto& state = entries.state[*refit];
       const auto momentum = decay_fit_detail::momentumOf<double>(state.phi(), state.theta(), state.qOverP(), absChargeOf(hypothesis.species[slot]));
       sum.add(momentum.vector, decay_fit_detail::energyOf(momentum, massOf(hypothesis.species[slot])));
     }
@@ -2433,16 +2441,12 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
           tracks[slot] = found->second;
         }
       }
-      const auto refitted = [&](std::uint32_t slot) {
-        const auto e = table.entryOf(tracks[slot], static_cast<std::uint8_t>(table.speciesIndex(h.species[slot])));
-        return e >= 0 && entries.status[static_cast<std::uint32_t>(e)] == PropagationStatus::kOk;
-      };
       ThreeBodyStage stage = ThreeBodyStage::kFound;
       if (d.missing != 0U) {
         stage = ThreeBodyStage::kNotFound;
       } else if (!param.combineContributors && std::ranges::any_of(tracks, [&](std::uint32_t t) { return association.contributor(t); })) {
         stage = ThreeBodyStage::kContributor;
-      } else if (!refitted(0U) || !refitted(1U) || !refitted(2U)) {
+      } else if (!goodRefit(table, tracks[0], h.species[0]) || !goodRefit(table, tracks[1], h.species[1]) || !goodRefit(table, tracks[2], h.species[2])) {
         stage = ThreeBodyStage::kRefitFailed;
       } else if (!decay.seedFormed) {
         stage = ThreeBodyStage::kSeedNotFormed;
@@ -2576,11 +2580,8 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
         return CascadeStage::kContributor;
       }
       const auto& lambdaHypothesis = hypotheses[static_cast<std::size_t>(lambda.hypothesis)];
-      for (std::uint32_t i = 0; i < 2U; ++i) {
-        const auto e = table.entryOf(tracks[i], static_cast<std::uint8_t>(table.speciesIndex(lambdaHypothesis.species[i])));
-        if (e < 0 || entries.status[static_cast<std::uint32_t>(e)] != PropagationStatus::kOk) {
-          return CascadeStage::kLambdaRefitFailed;
-        }
+      if (!goodRefit(table, tracks[0], lambdaHypothesis.species[0]) || !goodRefit(table, tracks[1], lambdaHypothesis.species[1])) {
+        return CascadeStage::kLambdaRefitFailed;
       }
       if (!lambda.formed) {
         return CascadeStage::kLambdaNoSharedVertex;
@@ -2594,8 +2595,7 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
       if (lambda.rejection != LambdaRejection::kTaken) {
         return CascadeStage::kLambdaRejected;
       }
-      const auto eBachelor = table.entryOf(tracks[2], static_cast<std::uint8_t>(table.speciesIndex(cascade.omega != 0 ? Species::kKaon : Species::kPion)));
-      if (eBachelor < 0 || entries.status[static_cast<std::uint32_t>(eBachelor)] != PropagationStatus::kOk) {
+      if (!goodRefit(table, tracks[2], cascade.omega != 0 ? Species::kKaon : Species::kPion)) {
         return CascadeStage::kBachelorRefitFailed;
       }
       if (!cascade.fitted) {
@@ -2636,11 +2636,13 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
       if (!param.combineContributors && std::ranges::any_of(own, [&](std::uint32_t t) { return association.contributor(t); })) {
         return CharmStage::kContributor;
       }
+      std::array<std::uint32_t, 3> refits{};
       for (std::uint32_t slot = 0; slot < own.size(); ++slot) {
-        const auto e = table.entryOf(own[slot], static_cast<std::uint8_t>(table.speciesIndex(hypothesis.species[slot])));
-        if (e < 0 || entries.status[static_cast<std::uint32_t>(e)] != PropagationStatus::kOk) {
+        const auto refit = goodRefit(table, own[slot], hypothesis.species[slot]);
+        if (!refit) {
           return CharmStage::kRefitFailed;
         }
+        refits[slot] = *refit;
       }
       d.preMass = static_cast<float>(preMassOf(charm.hypothesis, own));
       // its tracks' refits at their first rows against the MC
@@ -2649,9 +2651,8 @@ void DecayFinderStudy<Det>::process(const TruthEvent<Det>& event, std::span<cons
         float angleMax = 0.F;
         bool any = false;
         for (std::uint32_t slot = 0; slot < own.size(); ++slot) {
-          const auto e = table.entryOf(own[slot], static_cast<std::uint8_t>(table.speciesIndex(hypothesis.species[slot])));
           const double charge = particleCharge(charm.legs[slot]->pdg);
-          const auto legTruth = stateTruth(geometry, *event.hits, *event.frame, entries.state[static_cast<std::uint32_t>(e)], charm.legs[slot]->id, published.rowsOf(own[slot]).front(), charge);
+          const auto legTruth = stateTruth(geometry, *event.hits, *event.frame, entries.state[refits[slot]], charm.legs[slot]->id, published.rowsOf(own[slot]).front(), charge);
           if (!legTruth) {
             continue;
           }
