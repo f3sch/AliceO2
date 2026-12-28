@@ -202,9 +202,7 @@ inline InputPoint moved(InputPoint point, double dz, double dRPhi)
 /// One timeframe of hits on \a Toy, a measurement each: its cluster index
 /// its hit's.
 template <DetectorLayout Toy>
-class FixtureOf
-{
- public:
+struct FixtureOf : test::FrameFixture<Toy> {
   static constexpr VertexConstraint kBeamConstraint{.z = 0., .sigmaZ = 0.02, .sigmaTransverse = 0.001};
 
   explicit FixtureOf(const std::vector<Hit>& hits, double durationNS = 20.)
@@ -215,33 +213,19 @@ class FixtureOf
   /// With the grid's \a params and each hit's box from \a boxOf.
   template <typename BoxOf>
   FixtureOf(const std::vector<Hit>& hits, double durationNS, const GridParams& params, const BoxOf& boxOf)
-    : geometry(test::cappedGrid<Toy>(durationNS, params, windowParameters(), kBeamConstraint, 16, 8)),
-      offsets(static_cast<std::size_t>(geometry.bucketCount()) + 1U),
-      frame(test::frameOf(
-        geometry, static_cast<std::uint32_t>(hits.size()), [&](std::uint32_t i) { return hits[i].point; }, [&](std::uint32_t i) { return boxOf(hits[i]); },
-        [&](std::uint32_t i) {
-          const auto scale = static_cast<Scalar>(1U + (i % 3U));
-          return test::PointVariances{.z = scale * 1.e-6F, .r = scale * 2.e-6F, .rPhi = scale * 3.e-6F};
-        },
-        columns, offsets,
-        [&](std::uint32_t i, std::uint32_t row) {
+    : test::FrameFixture<Toy>(
+        test::cappedGrid<Toy>(durationNS, params, windowParameters(), kBeamConstraint, 16, 8), static_cast<std::uint32_t>(hits.size()), [&](std::uint32_t i) { return hits[i].point; }, [&](std::uint32_t i) { return boxOf(hits[i]); }, test::variedVariances,
+        [&](MeasurementStore& columns, std::uint32_t i, std::uint32_t row) {
           columns.surface[row] = hits[i].surface;
           columns.loc0[row] = hits[i].loc0;
           columns.loc1[row] = hits[i].loc1;
           columns.varLoc0[row] = columns.varRPhi[row];
           columns.varLoc1[row] = columns.varZ[row];
-        }))
+        })
   {
   }
 
   [[nodiscard]] static constexpr std::uint32_t logicalIndex(std::uint32_t track, std::uint32_t layer) { return test::logicalIndex(static_cast<std::uint32_t>(Detector<Toy>::nLayers), track, layer); }
-
-  [[nodiscard]] std::uint32_t row(std::uint32_t logical) const { return static_cast<std::uint32_t>(std::ranges::find(columns.clusterIndex, logical) - columns.clusterIndex.begin()); }
-
-  GridGeometry<Toy> geometry;
-  std::vector<std::uint32_t> offsets;
-  MeasurementStore columns;
-  std::unique_ptr<TimeFrame<Toy>> frame;
 };
 
 using Fixture = FixtureOf<Det>;

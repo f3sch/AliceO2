@@ -92,48 +92,15 @@ constexpr std::uint32_t kMeasurements = kReferenceMeasurements + kExtraSources;
 constexpr double kRowTimeNS = 110.;
 TimeEstPS rowBox() { return test::toyTimeBox(kRowTimeNS); }
 
-struct InputPoint {
-  LayerID layer = kInvalidLayerID;
-  Scalar r = 0.F;
-  Scalar phi = 0.F;
-  Scalar z = 0.F;
-};
-
 SearchWindowParams windowParameters() { return test::toyWindows(); }
 
-class Fixture
-{
- public:
+struct Fixture : test::FrameFixture<StageToy> {
   static constexpr VertexConstraint kBeamConstraint{.z = 0., .sigmaZ = 0.5, .sigmaTransverse = 0.001};
 
   Fixture()
-    : geometry(test::cappedGrid<StageToy>(20., test::toyGridParameters(), windowParameters(), kBeamConstraint, 8, 4)),
-      offsets(static_cast<std::size_t>(geometry.bucketCount()) + 1U)
+    : FrameFixture(
+        test::cappedGrid<StageToy>(20., test::toyGridParameters(), windowParameters(), kBeamConstraint, 8, 4), kMeasurements, pointOf, [](std::uint32_t /*i*/) { return rowBox(); }, [](std::uint32_t /*i*/) { return test::PointVariances{.z = 1e-4F, .r = 1e-4F, .rPhi = 1e-4F}; })
   {
-    constexpr std::array<InputPoint, kReferenceMeasurements> reference{{
-      {.layer = 0, .r = 2.F, .phi = 0.F, .z = 1.F},
-      {.layer = 0, .r = 2.F, .phi = 0.4F, .z = -0.5F},
-      {.layer = 0, .r = 2.F, .phi = 1.F, .z = 20.F},
-      {.layer = 1, .r = 4.F, .phi = 0.003F, .z = 2.F},
-      {.layer = 1, .r = 4.F, .phi = kTwoPi<Scalar> - 0.003F, .z = 2.F},
-      {.layer = 1, .r = 4.F, .phi = 0.F, .z = 0.2F},
-      {.layer = 2, .r = 8.F, .phi = 0.005F, .z = 4.F},
-      {.layer = 2, .r = 8.F, .phi = kTwoPi<Scalar> - 0.005F, .z = 4.F},
-      {.layer = 2, .r = 8.F, .phi = 0.F, .z = 0.F},
-    }};
-    std::array<InputPoint, kMeasurements> input{};
-    std::ranges::copy(reference, input.begin());
-    for (std::uint32_t i = 0; i < kExtraSources; ++i) {
-      input[kReferenceMeasurements + i] = {
-        .layer = 0,
-        .r = 2.F,
-        .phi = kTwoPi<Scalar> * static_cast<Scalar>(i) / static_cast<Scalar>(kExtraSources),
-        .z = 20.F,
-      };
-    }
-
-    frame = test::frameOf(geometry, kMeasurements, [&](std::uint32_t i) { return test::FramePoint{.layer = input[i].layer, .x = input[i].r * std::cos(input[i].phi), .y = input[i].r * std::sin(input[i].phi), .z = input[i].z, .r = input[i].r, .phi = input[i].phi}; }, [&](std::uint32_t /*i*/) { return rowBox(); }, [&](std::uint32_t /*i*/) { return test::PointVariances{.z = 1e-4F, .r = 1e-4F, .rPhi = 1e-4F}; }, columns, offsets);
-    used.assign(frame->size(), kFree);
     std::array<MeasurementRange, Sources::kLayerCount> rows{};
     for (std::uint32_t layer = 0; layer < rows.size(); ++layer) {
       rows[layer] = frame->grid().layerRows(static_cast<LayerID>(layer));
@@ -141,11 +108,27 @@ class Fixture
     sources = Sources{rows, {true, true, false}};
   }
 
-  GridGeometry<StageToy> geometry;
-  std::vector<std::uint32_t> offsets;
-  MeasurementStore columns;
-  std::unique_ptr<Frame> frame;
-  std::vector<std::uint8_t> used; ///< the used mask: every row free
+  /// The reference points, then the extra sources around layer 0.
+  static test::FramePoint pointOf(std::uint32_t i)
+  {
+    constexpr std::array<test::FramePoint, kReferenceMeasurements> reference{{
+      {.layer = 0, .z = 1.F, .r = 2.F, .phi = 0.F},
+      {.layer = 0, .z = -0.5F, .r = 2.F, .phi = 0.4F},
+      {.layer = 0, .z = 20.F, .r = 2.F, .phi = 1.F},
+      {.layer = 1, .z = 2.F, .r = 4.F, .phi = 0.003F},
+      {.layer = 1, .z = 2.F, .r = 4.F, .phi = kTwoPi<Scalar> - 0.003F},
+      {.layer = 1, .z = 0.2F, .r = 4.F, .phi = 0.F},
+      {.layer = 2, .z = 4.F, .r = 8.F, .phi = 0.005F},
+      {.layer = 2, .z = 4.F, .r = 8.F, .phi = kTwoPi<Scalar> - 0.005F},
+      {.layer = 2, .z = 0.F, .r = 8.F, .phi = 0.F},
+    }};
+    auto point = i < kReferenceMeasurements ? reference[i] : test::FramePoint{.layer = 0, .z = 20.F, .r = 2.F, .phi = kTwoPi<Scalar> * static_cast<Scalar>(i - kReferenceMeasurements) / static_cast<Scalar>(kExtraSources)};
+    point.x = point.r * std::cos(point.phi);
+    point.y = point.r * std::sin(point.phi);
+    return point;
+  }
+
+  std::vector<std::uint8_t> used = std::vector<std::uint8_t>(kMeasurements, kFree); ///< the used mask: every row free
   Sources sources;
   SeedingVertex beamLine = seedingVertex(kBeamConstraint);
   std::array<SeedingVertex, 4> vertices{{
@@ -278,9 +261,9 @@ void verify(VertexSource vertexSource, std::span<const SeedingVertex> suppliedVe
   // This source's window wraps around phi = 0. The high-phi cell is visited
   // before the low-phi cell, even though its global rows come later.
   if (checkSpecialCases) {
-    const auto wrappedSource = static_cast<std::uint32_t>(std::ranges::find(fixture.columns.clusterIndex, 0U) - fixture.columns.clusterIndex.begin());
-    const auto lowTarget = static_cast<std::uint32_t>(std::ranges::find(fixture.columns.clusterIndex, 3U) - fixture.columns.clusterIndex.begin());
-    const auto highTarget = static_cast<std::uint32_t>(std::ranges::find(fixture.columns.clusterIndex, 4U) - fixture.columns.clusterIndex.begin());
+    const auto wrappedSource = fixture.row(0U);
+    const auto lowTarget = fixture.row(3U);
+    const auto highTarget = fixture.row(4U);
     const auto wrappedElement = fixture.sources.element(0, wrappedSource);
     std::vector<std::uint32_t> wrappedOrder;
     for (auto i = output.offsets()[wrappedElement]; i < output.offsets()[wrappedElement + 1U]; ++i) {
