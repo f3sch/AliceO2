@@ -3231,11 +3231,10 @@ class CompleteAnatomy
     constexpr std::array<const char*, kSources> kSourceNames{"more than one row passed", "one row passed"};
     // The particle's own rows at the step (StepOutcome's names first, the
     // best outcome of its rows on the layer), and the refinements: no
-    // own row there with own rows further along the particle's path (by
-    // the distance order's distance from its vertex, `ParticleChains`) free or all held, or past
-    // its last one; its own row passing with the taken row's chi2 below,
-    // equal to or above its own (the lookahead's choice); the walk's replay
-    // not agreeing with the rows the iteration kept.
+    // own row there, by its own rows beyond (`ownBeyond`); its own row
+    // passing with the taken row's chi2 below, equal to or above its own
+    // (the lookahead's choice); the walk's replay not agreeing with the rows
+    // the iteration kept.
     enum OwnStatus : std::uint8_t { kOwnNotVisited = kNotVisited,
                                     kOwnGapFree,
                                     kOwnNotReplayed,
@@ -3338,45 +3337,9 @@ class CompleteAnatomy
         }
       }
       std::uint32_t status = kOwnNotVisited;
-      // The step's row in the particle's path order: where
-      // it is the particle's and its rows are timed, the rows beyond it are
-      // the later ones (outward) or the earlier (inward), and those on its
-      // own leg are what the walk could still take.
-      const auto inClassIndex = mIndex.find(particle);
-      const auto fromAt = std::ranges::find(ownRows, step->from);
-      const bool pathKnown = inClassIndex != mIndex.end() && timedAt(inClassIndex->second) && fromAt != ownRows.end();
-      if (!onLayer && pathKnown) {
-        const auto& legs = legsAt(inClassIndex->second);
-        const auto from = static_cast<std::uint32_t>(fromAt - ownRows.begin());
-        bool sameLeg = false;
-        bool otherLeg = false;
-        bool free = false;
-        for (std::uint32_t k = 0; k < ownRows.size(); ++k) {
-          if (outward ? k <= from : k >= from) {
-            continue;
-          }
-          if (legs[k] == legs[from]) {
-            sameLeg = true;
-            free = free || (ownRows[k] < mFollowUsedNow.size() && mFollowUsedNow[ownRows[k]] == kFree);
-          } else {
-            otherLeg = true;
-          }
-        }
-        status = sameLeg ? (free ? std::uint32_t{kOwnGapFree} : std::uint32_t{kOwnGapHeld}) : (otherLeg ? std::uint32_t{kOwnPastLastReturn} : std::uint32_t{kOwnPastLast});
-      } else if (!onLayer) {
-        // Further along the particle's path than the taken row, in the
-        // walk's direction: free at the follow, or all held.
-        const auto distance = distanceFromVertex(found);
-        const double here = distance(row);
-        bool beyond = false;
-        bool free = false;
-        for (const auto own : ownRows) {
-          if (outward ? distance(own) > here : distance(own) < here) {
-            beyond = true;
-            free = free || (own < mFollowUsedNow.size() && mFollowUsedNow[own] == kFree);
-          }
-        }
-        status = !beyond ? std::uint32_t{kOwnPastLast} : (free ? std::uint32_t{kOwnGapFree} : std::uint32_t{kOwnGapHeld});
+      if (!onLayer) {
+        constexpr std::array<OwnStatus, 4> kBeyond{kOwnGapFree, kOwnGapHeld, kOwnPastLastReturn, kOwnPastLast}; // by OwnBeyond
+        status = kBeyond[ownBeyond(particle, step->from, row, outward ? PropagationDirection::kForward : PropagationDirection::kBackward)];
       } else if (best != nullptr) {
         status = static_cast<std::uint32_t>(best->outcome);
         if (best->outcome == StepOutcome::kPasses && taken != seen.end()) {
@@ -3801,8 +3764,7 @@ class CompleteAnatomy
   /// last row walked and the row the unconfirmed drop
   /// dropped, each with its layer, chi2 and what it is to the road's particle: its
   /// own, noise, past the end (no own row on that layer; then its own rows
-  /// further along its path in the walk's direction, by the distance from
-  /// its vertex as `attribute` measures it: free at the follow, all held,
+  /// the walk could still take, `ownBeyond`: free at the follow, all held,
   /// none), or a swap (an own row there free at the follow, or held);
   /// whether the last row is on the track the iteration left, the refit's
   /// outcome, and whether the replay agrees with the iteration; then that
@@ -3853,42 +3815,37 @@ class CompleteAnatomy
         for (const auto row : rows) {
           ownLayers |= particle != kNoTrackParticle && mTruth->rows[row].carries(particle) ? std::uint64_t{1} << mTruth->rows[row].layer : 0U;
         }
-        const auto distance = distanceFromVertex(found);
-        // What \a row is to the road's particle, and for a row past its end
-        // its own rows beyond.
-        const auto kindOf = [&](std::uint32_t row, bool outward) -> std::pair<const char*, const char*> {
-          if (particle == kNoTrackParticle) {
-            return {"-", "-"};
+        // What \a row is to the road's particle; "-" without either.
+        const auto kindOf = [&](std::uint32_t row) -> std::string_view {
+          if (row == kNoRow || particle == kNoTrackParticle) {
+            return "-";
           }
           const auto& at = mTruth->rows[row];
           if (at.carries(particle)) {
-            return {"own", "-"};
+            return "own";
           }
           if (at.count == 0U) {
-            return {"noise", "-"};
+            return "noise";
           }
-          const auto& ownRows = rowsOf(particle);
           bool onLayer = false;
-          bool freeOnLayer = false;
-          for (const auto own : ownRows) {
+          for (const auto own : rowsOf(particle)) {
             if (mTruth->rows[own].layer == at.layer) {
+              if (freeAtFollow(own)) {
+                return "swapFree";
+              }
               onLayer = true;
-              freeOnLayer = freeOnLayer || (own < mFollowUsedNow.size() && mFollowUsedNow[own] == kFree);
             }
           }
-          if (onLayer) {
-            return {freeOnLayer ? "swapFree" : "swapHeld", "-"};
+          return onLayer ? "swapHeld" : "past";
+        };
+        // For a row past its end, its own rows beyond at the step that took it.
+        const auto beyondOf = [&](const Walk& walk, std::uint32_t row, bool outward) -> std::string_view {
+          if (kindOf(row) != "past") {
+            return "-";
           }
-          const double here = distance(row);
-          bool beyond = false;
-          bool free = false;
-          for (const auto own : ownRows) {
-            if (outward ? distance(own) > here : distance(own) < here) {
-              beyond = true;
-              free = free || (own < mFollowUsedNow.size() && mFollowUsedNow[own] == kFree);
-            }
-          }
-          return {"past", !beyond ? "none" : (free ? "free" : "held")};
+          const auto step = std::ranges::find(walk.steps, row, &Step::choice);
+          const auto beyond = ownBeyond(particle, step == walk.steps.end() ? kNoRow : step->from, row, outward ? PropagationDirection::kForward : PropagationDirection::kBackward);
+          return beyond == kBeyondFree ? "free" : (beyond == kBeyondHeld ? "held" : "none");
         };
         // The chi2 of \a row at the step that took it.
         const auto chi2Of = [](const Walk& walk, std::uint32_t row) {
@@ -4009,9 +3966,11 @@ class CompleteAnatomy
           const char* verdict = dropped ? "dropped" : (walk.raw.empty() ? "none" : (crossed ? "evidence" : "unconfirmed"));
           const std::uint32_t last = walk.raw.empty() ? kNoRow : walk.raw.back();
           const double lastChi2 = last == kNoRow ? -1. : chi2Of(walk, last);
-          const auto [lastKind, lastBeyond] = last == kNoRow ? std::pair{"-", "-"} : kindOf(last, outward);
+          const auto lastKind = kindOf(last);
+          const auto lastBeyond = beyondOf(walk, last, outward);
           const double droppedChi2 = dropped ? chi2Of(walk, walk.dropped) : -1.;
-          const auto [droppedKind, droppedBeyond] = dropped ? kindOf(walk.dropped, outward) : std::pair{"-", "-"};
+          const auto droppedKind = kindOf(walk.dropped);
+          const auto droppedBeyond = beyondOf(walk, walk.dropped, outward);
           const bool survives = last != kNoRow && std::ranges::find(rows, last) != rows.end();
           wrongLast += survives && particle != kNoTrackParticle && !mTruth->rows[last].carries(particle) ? 1U : 0U;
           // Where a dropped row would go: past the walk's last row, or the road's end where the walk kept none.
@@ -4149,7 +4108,6 @@ class CompleteAnatomy
             }
           }
           const auto rowOf = [](std::uint32_t row) { return row == kNoRow ? std::int64_t{-1} : static_cast<std::int64_t>(row); };
-          const auto kindName = [&](std::uint32_t row) { return row == kNoRow ? "-" : kindOf(row, outward).first; };
           // The step that took the last row: each
           // layer it searched, in its order, with what it found -- r the
           // row, h a hole (a sensor crossed without a row), m a miss (no
@@ -4166,7 +4124,7 @@ class CompleteAnatomy
               }
             }
           }
-          const auto beam = std::format("{:.5g},{},{},{},{},{},{},{},{},{},{},{:.5g},{},{},{}", endBeam, endBeamPasses, refRefused, refStep, rowOf(refRow), kindName(refRow), refLast, rowOf(refAlt), kindName(refAlt), rowOf(refNew), kindName(refNew), lastRef, lastRef >= 0. ? (lastRef <= gate ? 1 : 0) : -1, refInvalid, search);
+          const auto beam = std::format("{:.5g},{},{},{},{},{},{},{},{},{},{},{:.5g},{},{},{}", endBeam, endBeamPasses, refRefused, refStep, rowOf(refRow), kindOf(refRow), refLast, rowOf(refAlt), kindOf(refAlt), rowOf(refNew), kindOf(refNew), lastRef, lastRef >= 0. ? (lastRef <= gate ? 1 : 0) : -1, refInvalid, search);
           lines.push_back(std::format("{},{},{},{},{:.6g},{},{},{},{},{},{},{},{},{:.5g},{},{},{},{},{:.5g},{},{},{},{},{},{},{},{:x},{:x},{},{},{},{},{}", track, iteration.iteration, outward ? "out" : "in", particle == kNoTrackParticle ? 0U : particle, pt, kEnds[static_cast<std::uint32_t>(walk.end)], crossed ? 1 : 0, links, verdict, walk.raw.size(), walk.kept, last == kNoRow ? -1 : static_cast<std::int64_t>(last), last == kNoRow ? -1 : static_cast<std::int32_t>(mTruth->rows[last].layer), lastChi2, lastKind, lastBeyond, dropped ? static_cast<std::int64_t>(walk.dropped) : -1, dropped ? static_cast<std::int32_t>(mTruth->rows[walk.dropped].layer) : -1, droppedChi2, droppedKind, droppedBeyond, survives ? 1 : 0, kRefits[replay.refit], walk.agrees ? 1 : 0, trackGood ? 1 : 0, rows.size(), trackLayers, ownLayers, windows, seen, refused, evidence(lastEvidence), evidence(droppedEvidence)) + "," + beam);
           allAgree = allAgree && walk.agrees;
         };
@@ -5409,8 +5367,8 @@ class CompleteAnatomy
       return barrel ? "barrel" : "discs";
     }
   }
-  /// A class particle's rows in its path order, with their legs where their
-  /// times are known.
+  /// A particle's rows in its path order, with their legs where their times
+  /// are known.
   struct OwnPath {
     std::uint64_t particle = kNoTrackParticle;
     std::span<const std::uint32_t> rows;
@@ -5440,6 +5398,12 @@ class CompleteAnatomy
       return out;
     }
   };
+  /// \a particle's path; its legs where it is of the class.
+  [[nodiscard]] OwnPath pathOf(std::uint64_t particle) const
+  {
+    const auto index = mIndex.find(particle);
+    return {.particle = particle, .rows = rowsOf(particle), .legs = index != mIndex.end() && timedAt(index->second) ? std::span<const std::uint8_t>{legsAt(index->second)} : std::span<const std::uint8_t>{}};
+  }
   /// The path of the class particle all the rows of \a road carry, if there
   /// is one.
   [[nodiscard]] std::optional<OwnPath> pathOfRoad(std::span<const std::uint32_t> road) const
@@ -5448,12 +5412,48 @@ class CompleteAnatomy
       return std::nullopt;
     }
     const auto particle = mTruth->rows[road[0]].particles[0];
-    const auto index = mIndex.find(particle);
-    if (index == mIndex.end() || !std::ranges::all_of(road, [&](std::uint32_t row) { return mTruth->rows[row].carries(particle); })) {
+    if (!mIndex.contains(particle) || !std::ranges::all_of(road, [&](std::uint32_t row) { return mTruth->rows[row].carries(particle); })) {
       return std::nullopt;
     }
-    return OwnPath{.particle = particle, .rows = rowsOf(particle), .legs = timedAt(index->second) ? std::span<const std::uint8_t>{legsAt(index->second)} : std::span<const std::uint8_t>{}};
+    return pathOf(particle);
   }
+  /// The own rows a walk at a row of the particle could still take, beyond it
+  /// in the walk's direction.
+  enum OwnBeyond : std::uint8_t { kBeyondFree,      ///< one free at the follow
+                                  kBeyondHeld,      ///< all held
+                                  kBeyondLaterLegs, ///< none, but others on later legs
+                                  kBeyondNone };
+  /// `OwnBeyond` of \a particle at the step from the row \a from that took
+  /// \a taken, another's row. Where \a from is the particle's and its rows
+  /// are timed, the rows beyond it in the path order count, those on its leg
+  /// the ones the walk could take; else the rows further from the particle's
+  /// vertex than \a taken (outward, inward nearer).
+  [[nodiscard]] OwnBeyond ownBeyond(std::uint64_t particle, std::uint32_t from, std::uint32_t taken, PropagationDirection direction) const
+  {
+    const auto path = pathOf(particle);
+    const auto last = path.placeOf(from);
+    std::vector<std::uint32_t> beyond;
+    bool laterLegs = false;
+    if (const auto leg = path.legAt(last); leg >= 0) {
+      for (const auto k : path.beyond(last, direction)) {
+        if (path.legAt(k) == leg) {
+          beyond.push_back(path.rows[k]);
+        } else {
+          laterLegs = true;
+        }
+      }
+    } else {
+      const auto distance = distanceFromVertex(mTruth->particles.find(particle));
+      const double here = distance(taken);
+      std::ranges::copy_if(path.rows, std::back_inserter(beyond), [&](std::uint32_t row) { return direction == PropagationDirection::kForward ? distance(row) > here : distance(row) < here; });
+    }
+    if (beyond.empty()) {
+      return laterLegs ? kBeyondLaterLegs : kBeyondNone;
+    }
+    return std::ranges::any_of(beyond, [&](std::uint32_t row) { return freeAtFollow(row); }) ? kBeyondFree : kBeyondHeld;
+  }
+  /// Whether the iteration's follow could take \a row.
+  [[nodiscard]] bool freeAtFollow(std::uint32_t row) const { return row < mFollowUsedNow.size() && mFollowUsedNow[row] == kFree; }
   /// The first of \a path's rows beyond the place \a last on \a layer and
   /// the leg of \a last; kNoRow without.
   [[nodiscard]] std::uint32_t nextOwnOn(const OwnPath& path, std::uint32_t last, PropagationDirection direction, LayerID layer) const
