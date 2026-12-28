@@ -287,16 +287,7 @@ static std::array<Measurement, kLayers> kinkedChain(std::uint32_t kink, double t
   auto state = fitMeasurements(kPropagator, trackingGeometry(), kNoMaterial, chain.data(), static_cast<std::int32_t>(kink + 1U)).outwardState;
   state.par[kPhi] += static_cast<Scalar>(turn);
   for (std::uint32_t layer = kink + 1U; layer < kLayers; ++layer) {
-    const auto& from = trackingGeometry().surface(state.surface);
-    bool crossed = false;
-    for (SensorID sensor = firstSensorOfLayer<Det>(static_cast<LayerID>(layer)); sensor < firstSensorOfLayer<Det>(static_cast<LayerID>(layer + 1U)) && !crossed; ++sensor) {
-      BoundTrackState probe = state;
-      if (propagate(kPropagator, probe, from, trackingGeometry().surface(sensor), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        state = probe;
-        crossed = true;
-      }
-    }
-    BOOST_REQUIRE(crossed);
+    BOOST_REQUIRE(test::crossLayer(kPropagator, trackingGeometry(), trackingGeometry().surface(state.surface), state, static_cast<LayerID>(layer)));
     chain[layer] = measurementOf(state, layer);
   }
   return chain;
@@ -578,7 +569,7 @@ BOOST_AUTO_TEST_CASE(ARefusedRoadIsFittedAgainWithoutItsInnermostClusters)
   BOOST_TEST(recordsOf(3, 4, kLayers - 2U) == five, boost::test_tools::per_element());
   BOOST_TEST(recordsOf(2, 4, kLayers - 2U) == none, boost::test_tools::per_element()); // two dropped are not enough
   BOOST_TEST(recordsOf(3, static_cast<std::int32_t>(kLayers) - 1, kLayers - 2U) == none,
-             boost::test_tools::per_element()); // nor below minClusters
+             boost::test_tools::per_element());                                                               // nor below minClusters
   BOOST_TEST(recordsOf(static_cast<std::int32_t>(kLayers), 3, 4U) == none, boost::test_tools::per_element()); // nor below two triplets
   // A road the stage takes whole is taken whole.
   BOOST_TEST(recordsOf(3, 4, kLayers + 1U) == std::vector<std::uint32_t>(kTracks, 80U), boost::test_tools::per_element());

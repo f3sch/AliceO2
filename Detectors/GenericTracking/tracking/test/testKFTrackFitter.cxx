@@ -263,15 +263,8 @@ BOOST_AUTO_TEST_CASE(LayerZeroAtShallowIncidenceFitsBothWays)
 
   constexpr std::array<LayerID, 4> kDiscs{8, 9, 10, 11};
   for (std::uint32_t i = 0; i < kDiscs.size(); ++i) {
-    const auto& from = tracking.surface(truth[i].surface);
-    for (SensorID sensor = firstSensorOfLayer<Mixed>(kDiscs[i]); sensor < firstSensorOfLayer<Mixed>(static_cast<LayerID>(kDiscs[i] + 1U)); ++sensor) {
-      BoundTrackState probe = truth[i];
-      if (propagate(propagator, probe, from, tracking.surface(sensor), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        truth[i + 1U] = probe;
-        break;
-      }
-    }
-    BOOST_TEST_REQUIRE(truth[i + 1U].surface != truth[i].surface);
+    truth[i + 1U] = truth[i];
+    BOOST_TEST_REQUIRE(test::crossLayer(propagator, tracking, tracking.surface(truth[i].surface), truth[i + 1U], kDiscs[i]));
   }
   std::array<Measurement, 5> measurements;
   for (std::uint32_t i = 0; i < measurements.size(); ++i) {
@@ -365,24 +358,6 @@ struct BarrelChain {
   Scalar mBandX2X0 = 0.F; ///< the link material's (`generate`)
   Scalar mBandXRho = 0.F;
 
-  /// The sensor of \a layer that this track actually crosses. A barrel layer
-  /// overlaps in azimuth by about a fifth, so "the sensor at this phi" is not
-  /// a well-defined question -- the first one whose bounds contain the
-  /// intersection will do.
-  [[nodiscard]] SensorID crossedSensor(const BoundTrackState& state, const TrackingSurface& from, LayerID layer) const
-  {
-    const SensorID begin = firstSensorOfLayer<Mixed>(layer);
-    const SensorID end = firstSensorOfLayer<Mixed>(static_cast<LayerID>(layer + 1));
-    for (SensorID id = begin; id < end; ++id) {
-      BoundTrackState probe = state;
-      const auto result = propagate(propagator, probe, from, tracking->surface(id), PropagationDirection::kForward);
-      if (result.status == PropagationStatus::kOk) {
-        return id;
-      }
-    }
-    return kInvalidSensorID;
-  }
-
   explicit BarrelChain(Scalar qOverP = 0.5F) { generate(qOverP); }
 
   /// (Re)build the chain. With \a bandX2X0 each layer's band holds that x/X0
@@ -438,16 +413,14 @@ struct BarrelChain {
       Scalar lossLeaving = 0.F;
       Scalar lossReaching = 0.F;
       if (bandX2X0 > 0.F) {
-        const auto unkicked = crossedSensor(outgoing, from, static_cast<LayerID>(layer));
-        if (unkicked == kInvalidSensorID) {
+        BoundTrackState unkicked = outgoing;
+        if (!test::crossLayer(propagator, *tracking, from, unkicked, static_cast<LayerID>(layer))) {
           return;
         }
-        BoundTrackState probe = outgoing;
-        (void)propagate(propagator, probe, from, tracking->surface(unkicked), PropagationDirection::kForward);
         Scalar a[3]{};
         Scalar b[3]{};
         surfaceToGlobal(from, outgoing.loc0(), outgoing.loc1(), a);
-        surfaceToGlobal(tracking->surface(unkicked), probe.loc0(), probe.loc1(), b);
+        surfaceToGlobal(tracking->surface(unkicked.surface), unkicked.loc0(), unkicked.loc1(), b);
         const Scalar d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
         const auto [frontA, pathA] = bandShare<Mixed>(static_cast<LayerID>(layer - 1), a, d);
         const auto [frontB, pathB] = bandShare<Mixed>(static_cast<LayerID>(layer), b, d);
@@ -473,13 +446,8 @@ struct BarrelChain {
       if (!lose(outgoing, lossLeaving)) {
         return;
       }
-      const auto id = crossedSensor(outgoing, from, static_cast<LayerID>(layer));
-      if (id == kInvalidSensorID) {
-        return;
-      }
       truth[layer] = outgoing;
-      const auto result = propagate(propagator, truth[layer], from, tracking->surface(id), PropagationDirection::kForward);
-      if (result.status != PropagationStatus::kOk) {
+      if (!test::crossLayer(propagator, *tracking, from, truth[layer], static_cast<LayerID>(layer))) {
         return;
       }
       if (!lose(truth[layer], lossReaching)) {
@@ -874,15 +842,9 @@ BOOST_AUTO_TEST_CASE(ThePredictionMovesWithItsColumn)
   constexpr Scalar kReference = 1.F / 0.15F;
   start.par[kQOverP] = kReference;
   // The layer-3 sensor the reference reaches.
-  Measurement measurement{};
-  for (SensorID id = firstSensorOfLayer<Barrel>(3); id < firstSensorOfLayer<Barrel>(4); ++id) {
-    BoundTrackState probe = start;
-    if (propagate(prop, probe, tracking->surface(start.surface), tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-      measurement.surface = id;
-      break;
-    }
-  }
-  BOOST_REQUIRE(measurement.surface != kInvalidSensorID);
+  BoundTrackState reached = start;
+  BOOST_REQUIRE(test::crossLayer(prop, *tracking, tracking->surface(start.surface), reached, 3));
+  const Measurement measurement{.surface = reached.surface};
   const auto predict = [&](Scalar qOverP, SolenoidJacobian& jacobian) {
     BoundTrackState state = start;
     state.par[kQOverP] = qOverP;

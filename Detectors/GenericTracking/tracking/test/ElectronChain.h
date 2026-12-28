@@ -22,6 +22,7 @@
 #include "GenericTracking/Tracking/TrackFitterUtils.h"
 
 #include "BandMaterial.h"
+#include "GridTestSupport.h"
 #include "ScatteringKick.h"
 #include "ToyBarrel8.h"
 
@@ -103,19 +104,6 @@ struct ElectronChain {
     return 1. - kept;
   }
 
-  [[nodiscard]] bool cross(BoundTrackState& state, LayerID layer) const
-  {
-    const auto& from = tracking->surface(state.surface);
-    for (SensorID id = firstSensorOfLayer<Barrel>(layer); id < firstSensorOfLayer<Barrel>(static_cast<LayerID>(layer + 1)); ++id) {
-      BoundTrackState probe = state;
-      if (propagate(propagator, probe, from, tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        state = probe;
-        return true;
-      }
-    }
-    return false;
-  }
-
   static Scalar fraction(double x2X0, boost::random::mt19937& rng)
   {
     if (!(x2X0 > 0.)) {
@@ -171,12 +159,8 @@ struct ElectronChain {
       vertex.par[kQOverP] = qOverP;
       vertexPlane = beamLinePlane(vertexX, vertexY, vertex.phi());
       vertex.surface = vertexPlane.id;
-      bool crossed = false;
-      for (SensorID id = firstSensorOfLayer<Barrel>(0); id < firstSensorOfLayer<Barrel>(1) && !crossed; ++id) {
-        start = vertex;
-        crossed = propagate(propagator, start, vertexPlane, tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk;
-      }
-      if (!crossed) {
+      start = vertex;
+      if (!crossLayer(propagator, *tracking, vertexPlane, start, 0)) {
         return false;
       }
       const Scalar a[3] = {vertexX, vertexY, 0.F};
@@ -204,7 +188,7 @@ struct ElectronChain {
     surfaceToGlobal(tracking->surface(state.surface), state.loc0(), state.loc1(), previous);
     Scalar span = 0.F;
     for (std::uint32_t layer = 1; layer < kLayers; ++layer) {
-      if (!cross(state, static_cast<LayerID>(layer))) {
+      if (!crossLayer(propagator, *tracking, tracking->surface(state.surface), state, static_cast<LayerID>(layer))) {
         return false;
       }
       Scalar point[3];
@@ -218,7 +202,7 @@ struct ElectronChain {
     state = start;
     for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
       if (layer > 0) {
-        if (!cross(state, static_cast<LayerID>(layer))) {
+        if (!crossLayer(propagator, *tracking, tracking->surface(state.surface), state, static_cast<LayerID>(layer))) {
           return false;
         }
         if (!lose(state, reachingRho[layer])) {

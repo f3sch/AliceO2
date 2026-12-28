@@ -82,38 +82,20 @@ StageStatus followAll(const toybarrel8::Fixture& fixture, const IterationParamet
 }
 
 template <DetectorLayout Det>
-SensorID crossedSensor(const TrackingGeometry<Det>& geometry, const Propagator& propagator, const BoundTrackState& state, LayerID target, PropagationDirection direction)
-{
-  const auto& from = geometry.surface(state.surface);
-  const SensorID begin = firstSensorOfLayer<Det>(target);
-  const SensorID end = firstSensorOfLayer<Det>(static_cast<LayerID>(target + 1U));
-  for (SensorID sensor = begin; sensor < end; ++sensor) {
-    BoundTrackState probe = state;
-    if (propagate(propagator, probe, from, geometry.surface(sensor), direction).status == PropagationStatus::kOk) {
-      return sensor;
-    }
-  }
-  return kInvalidSensorID;
-}
-
-template <DetectorLayout Det>
-void checkAgainstSensor(const TrackingGeometry<Det>& geometry, const IterationParameters<Det>& iteration, const Propagator& propagator, BoundTrackState state, LayerID target, PropagationDirection direction)
+void checkAgainstSensor(const TrackingGeometry<Det>& geometry, const IterationParameters<Det>& iteration, const Propagator& propagator, BoundTrackState state, LayerID target)
 {
   const auto source = geometry.surface(state.surface).layer;
-  const auto link = direction == PropagationDirection::kForward ? linkOf<Det>(source, target) : linkOf<Det>(target, source);
+  const auto link = linkOf<Det>(source, target);
   // Tested explicitly, not with BOOST_REQUIRE: the windows are read at it.
   if (link >= nLinks<Det>) {
     BOOST_ERROR("no link between layers " << static_cast<std::int32_t>(source) << " and " << static_cast<std::int32_t>(target));
     return;
   }
-  const auto prediction = predictLayerCrossing(propagator, iteration, geometry.surface(state.surface), state, target, direction);
+  const auto prediction = predictLayerCrossing(propagator, iteration, geometry.surface(state.surface), state, target, PropagationDirection::kForward);
   BOOST_REQUIRE(prediction.status == PropagationStatus::kOk);
-  const auto sensor = crossedSensor(geometry, propagator, state, target, direction);
-  BOOST_REQUIRE(sensor != kInvalidSensorID);
-  const auto propagated = propagate(propagator, state, geometry.surface(state.surface), geometry.surface(sensor), direction);
-  BOOST_REQUIRE(propagated.status == PropagationStatus::kOk);
+  BOOST_REQUIRE(test::crossLayer(propagator, geometry, geometry.surface(state.surface), state, target));
   Scalar global[3]{};
-  surfaceToGlobal(geometry.surface(sensor), state.loc0(), state.loc1(), global);
+  surfaceToGlobal(geometry.surface(state.surface), state.loc0(), state.loc1(), global);
   const auto phi = azimuth(global[0], global[1]);
   const auto second = secondCoordinate<Det>(target, hypotOf(global[0], global[1]), global[2]);
   BOOST_TEST(phiDifference(prediction.phi, phi) <= iteration.windows[link].phiHalfWidth);
@@ -188,7 +170,7 @@ BOOST_AUTO_TEST_CASE(ToyBarrelPredictionMatchesTheHelixAndTheCrossedSensor)
   const auto nominal = helixAt(kStartPhi, kSlope, kPt, 1);
   BOOST_TEST(phiDifference(prediction.phi, nominal.phi) < 2.e-6F);
   BOOST_TEST(o2::gpu::CAMath::Abs(prediction.second - nominal.z) < 2.e-5F);
-  checkAgainstSensor(geometry, iteration, propagator, state, 1, PropagationDirection::kForward);
+  checkAgainstSensor(geometry, iteration, propagator, state, 1);
 }
 
 BOOST_AUTO_TEST_CASE(BarrelAndDiscPredictionsMatchCrossedSensors)
@@ -207,7 +189,7 @@ BOOST_AUTO_TEST_CASE(BarrelAndDiscPredictionsMatchCrossedSensors)
   barrel.par[kPhi] = o2::gpu::CAMath::ATan2(barrelSurface.origin[1], barrelSurface.origin[0]);
   barrel.par[kTheta] = 1.4F;
   barrel.par[kQOverP] = 0.2F;
-  checkAgainstSensor(geometry, iteration, propagator, barrel, 1, PropagationDirection::kForward);
+  checkAgainstSensor(geometry, iteration, propagator, barrel, 1);
 
   constexpr LayerID kDisc = 8;
   constexpr LayerID kNextDisc = 9;
@@ -218,7 +200,7 @@ BOOST_AUTO_TEST_CASE(BarrelAndDiscPredictionsMatchCrossedSensors)
   disc.par[kPhi] = o2::gpu::CAMath::ATan2(discSurface.origin[1], discSurface.origin[0]);
   disc.par[kTheta] = o2::gpu::CAMath::ATan2(radius, discSurface.origin[2]);
   disc.par[kQOverP] = 0.2F;
-  checkAgainstSensor(geometry, iteration, propagator, disc, kNextDisc, PropagationDirection::kForward);
+  checkAgainstSensor(geometry, iteration, propagator, disc, kNextDisc);
 }
 
 /// A track at eta ~ 0 reaches a forward disc only after looping round many
@@ -290,10 +272,8 @@ BOOST_AUTO_TEST_CASE(UpdateRefusesAnIndefiniteCovariance)
   for (std::uint32_t i = 0; i < kNBoundParams; ++i) {
     state.variance(i) = 1.e-4F;
   }
-  const auto sensor = crossedSensor(geometry, propagator, state, 1, PropagationDirection::kForward);
-  BOOST_REQUIRE(sensor != kInvalidSensorID);
   BoundTrackState atTarget = state;
-  BOOST_REQUIRE(propagate(propagator, atTarget, start, geometry.surface(sensor), PropagationDirection::kForward).status == PropagationStatus::kOk);
+  BOOST_REQUIRE(test::crossLayer(propagator, geometry, start, atTarget, 1));
   const Measurement measurement{
     .loc0 = atTarget.loc0(),
     .loc1 = atTarget.loc1(),
@@ -303,7 +283,7 @@ BOOST_AUTO_TEST_CASE(UpdateRefusesAnIndefiniteCovariance)
     .covLoc01 = 0.F,
     .varLoc1 = 1.e-6F,
     .clusterIndex = 0U,
-    .surface = sensor,
+    .surface = atTarget.surface,
   };
 
   BoundTrackState output;

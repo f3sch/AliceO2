@@ -10,7 +10,8 @@
 // or submit itself to any jurisdiction.
 
 /// \file GridTestSupport.h
-/// \brief Test grids of a known shape, and the toys' time boxes and frames.
+/// \brief Test grids of a known shape, and the toys' time boxes, frames and
+///        layer crossings.
 ///
 /// The grid has no caps; tests that need a small grid set its counts
 /// explicitly. `cappedGrid` gives
@@ -24,14 +25,18 @@
 #include "GenericTracking/Base/FrameTiming.h"
 #include "GenericTracking/Base/LayerSpec.h"
 #include "GenericTracking/Base/TimeEstPS.h"
+#include "GenericTracking/Tracking/BoundTrackState.h"
 #include "GenericTracking/Tracking/GridSizing.h"
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/MathUtils.h"
 #include "GenericTracking/Tracking/MeasurementGrid.h"
 #include "GenericTracking/Tracking/MeasurementGridBuilder.h"
+#include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/SearchWindow.h"
 #include "GenericTracking/Tracking/SlicePlan.h"
+#include "GenericTracking/Tracking/TrackingSurface.h"
 
+#include "AnalyticLayout.h"
 #include "BandMaterial.h"
 
 #include <algorithm>
@@ -173,6 +178,22 @@ template <DetectorLayout Det>
     .r = static_cast<Scalar>(radius),
     .phi = static_cast<Scalar>(to02PiOf(std::atan2(y, x))),
   };
+}
+
+/// \a state, on the plane \a from, carried forward to the first sensor of the
+/// toy's \a layer whose bounds it meets: the sensors of a layer overlap, so
+/// more than one may. False, the state as it was, where it meets none.
+template <AnalyticToy Toy>
+[[nodiscard]] bool crossLayer(const Propagator& propagator, const TrackingGeometry<Toy>& geometry, const TrackingSurface& from, BoundTrackState& state, LayerID layer)
+{
+  for (SensorID sensor = firstSensorOfLayer<Toy>(layer); sensor < firstSensorOfLayer<Toy>(static_cast<LayerID>(layer + 1)); ++sensor) {
+    BoundTrackState probe = state;
+    if (propagate(propagator, probe, from, geometry.surface(sensor), PropagationDirection::kForward).status == PropagationStatus::kOk) {
+      state = probe;
+      return true;
+    }
+  }
+  return false;
 }
 
 /// The cluster index of track \a track's hit on \a layer in a fixture that
