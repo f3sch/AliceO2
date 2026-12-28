@@ -299,10 +299,15 @@ BOOST_AUTO_TEST_CASE(TwoTreesKeptInOneSlotSwapOnce)
 BOOST_AUTO_TEST_CASE(ARunResumedAfterAnAbsorptionIsTheWholeRun)
 {
   const auto helix = looperHelix(kPhi0, 0.0005, 1.);
+  // Momentum orders the pieces: the last one's is the lowest, by far more than
+  // a float's rounding and less than the fit's error. On one helix rounding
+  // would order them, and a last piece put first takes the slot instead.
+  auto later = helix;
+  later.curvature *= 1.0001;
   std::vector<Hit> hits;
   addPiece(hits, helix, false);
   addPiece(hits, helix, true);
-  addPiece(hits, helix, false, 1U, 1U);
+  addPiece(hits, later, false, 1U, 1U);
   const Fixture fixture{hits};
   auto windows = test::toyWindows();
   windows.minPtGeV = 0.5 * kPtGeV;
