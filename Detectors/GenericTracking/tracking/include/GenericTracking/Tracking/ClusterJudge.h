@@ -927,15 +927,12 @@ class ClusterJudge
       const auto count = static_cast<std::uint32_t>(matched.size());
       free(matched, used);
       BoundedVector<std::uint32_t> firsts{mMemoryPool.get()};
-      for (std::uint32_t i = 0; i < count; ++i) {
-        if (i == 0U || matched[i].track != matched[i - 1U].track) {
-          firsts.push_back(i);
-        }
-      }
+      trackBegins(matched, firsts);
+      const auto nTracks = static_cast<std::uint32_t>(firsts.size() - 1U);
       BoundedVector<std::uint8_t> stays(count, 0U, mMemoryPool.get());
-      BoundedVector<Judging> judgings(mRowObserver ? firsts.size() : 0U, mMemoryPool.get());
+      BoundedVector<Judging> judgings(mRowObserver ? nTracks : 0U, mMemoryPool.get());
       BoundedVector<JudgedRow> judged(mRowObserver ? count : 0U, mMemoryPool.get());
-      forEachTask(static_cast<std::uint32_t>(firsts.size()), [&](std::uint32_t k) {
+      forEachTask(nTracks, [&](std::uint32_t k) {
         const auto track = matched[firsts[k]].track;
         const std::uint32_t iteration = view.iteration[track];
         const Judging in = judgingOf(iteration);
@@ -944,7 +941,7 @@ class ClusterJudge
         }
         const auto& measurements = in.frame->measurements();
         auto accepted = cluster_judge::judgedRowsOf<Det>(view, track);
-        for (std::uint32_t i = firsts[k]; i < count && matched[i].track == track; ++i) {
+        for (std::uint32_t i = firsts[k]; i < firsts[k + 1U]; ++i) {
           auto rows = accepted;
           float chance = 0.F;
           if (!cluster_judge::withMatched<Det>(measurements, matched[i].row, rows) || !chanceOf(in, models.inactiveRows, rows, rows.count - 1U, chance)) {

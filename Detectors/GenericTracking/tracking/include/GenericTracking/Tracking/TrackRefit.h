@@ -225,6 +225,21 @@ class TrackRefitElement
 };
 
 #ifndef GPUCA_GPUCODE_COMPILEKERNELS // the host stage, not in a kernel unit
+/// Where the rows of each track begin in \a rows, which are ordered by track,
+/// and after the last one their number, into \a begins.
+template <typename Rows, typename Begins>
+void trackBegins(const Rows& rows, Begins& begins)
+{
+  begins.clear();
+  const auto count = static_cast<std::uint32_t>(rows.size());
+  for (std::uint32_t i = 0; i < count; ++i) {
+    if (i == 0U || rows[i].track != rows[i - 1U].track) {
+      begins.push_back(i);
+    }
+  }
+  begins.push_back(count);
+}
+
 /// The timeframe's tracks: each iteration's appended after the ones before,
 /// one per selected record, in the selection's order, best first.
 template <DetectorLayout Det>

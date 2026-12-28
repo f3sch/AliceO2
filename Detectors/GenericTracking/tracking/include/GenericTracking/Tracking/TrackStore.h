@@ -520,12 +520,7 @@ class TrackStore
   {
     // Each matched track's first entry in \a matched.
     std::vector<std::uint32_t> firsts;
-    for (std::uint32_t i = 0; i < matched.size(); ++i) {
-      if (i == 0U || matched[i].track != matched[i - 1U].track) {
-        firsts.push_back(i);
-      }
-    }
-    firsts.push_back(static_cast<std::uint32_t>(matched.size()));
+    trackBegins(matched, firsts);
     const auto n = static_cast<std::uint32_t>(firsts.size() - 1U);
     std::vector<TrackRange> before(n);
     // Whether each entry adds its row: not among the track's references, nor its previous entry's.

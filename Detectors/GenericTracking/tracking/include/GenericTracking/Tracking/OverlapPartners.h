@@ -735,16 +735,13 @@ class OverlapPartners
       mPartners.clear();
       resizeBoundedVector(mOffsets, 1U, mMemoryPool.get());
       mOffsets[0] = 0U;
-      std::vector<std::uint32_t> listed;
-      std::vector<std::uint32_t> offsets{0U};
-      for (std::uint32_t at = 0; at < claims.size(); ++at) {
-        if (at == 0U || claims[at].track != claims[at - 1U].track) {
-          listed.push_back(claims[at].track);
-          offsets.push_back(offsets.back());
-        }
-        ++offsets.back();
+      std::vector<std::uint32_t> offsets;
+      trackBegins(claims, offsets);
+      const auto m = static_cast<std::uint32_t>(offsets.size() - 1U);
+      std::vector<std::uint32_t> listed(m);
+      for (std::uint32_t e = 0; e < m; ++e) {
+        listed[e] = claims[offsets[e]].track;
       }
-      const auto m = static_cast<std::uint32_t>(listed.size());
       std::vector<std::uint32_t> rows(claims.size());
       std::vector<Scalar> paths(claims.size());
       for (std::uint32_t at = 0; at < claims.size(); ++at) {
