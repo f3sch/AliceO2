@@ -38,6 +38,7 @@
 #include "GenericTracking/Tracking/KFTrackFitter.h"
 #include "GenericTracking/Tracking/Parallel.h"
 #include "GenericTracking/Tracking/RoadFit.h"
+#include "GenericTracking/Study/StudyHelpers.h"
 
 #include "ClusterJudgeStudy.h"
 #include "TrackSelectionStudy.h"
@@ -144,27 +145,22 @@ class FollowedTrackStudy
     }
     mNext = iteration.iteration + 1U;
     writeRaw(mInputs, iteration.followedInputs.data(), iteration.followedInputs.size());
-    const auto& measurements = frame.measurements();
     std::string text;
     for (std::size_t at = 0; at < iteration.followEndCount.size(); ++at) {
       const std::uint32_t count = iteration.followEndCount[at];
       const std::span<const std::uint32_t> rows{iteration.followEndClusters[at].index, count};
       const auto& state = iteration.followEndState[at];
       const bool ok = iteration.followEndStatus[at] == PropagationStatus::kOk;
-      std::uint64_t layers = 0U;
-      for (const auto row : rows) {
-        layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
-      }
       const auto good = goodParticle(mTruth->rows, rows);
       const auto majority = majorityParticle(mTruth->rows, rows);
       text += std::format("{},{:d},{},{},{:d},{:.5f},{:.6g},{},{},{},{}\n", iteration.iteration, ok, count, static_cast<std::int32_t>(count) - static_cast<std::int32_t>(iteration.followStartCount[at]), ok && keptAfterFollow(parameters, count, state),
-                          iteration.followedScores.empty() ? -1.F : iteration.followedScores[at], std::abs(std::sin(state.theta()) / state.qOverP()), layers,
+                          iteration.followedScores.empty() ? -1.F : iteration.followedScores[at], std::abs(std::sin(state.theta()) / state.qOverP()), layerMaskOf(mTruth->rows, rows),
                           good == kNoTrackParticle ? std::string{"-1"} : std::to_string(good), majority.particle == kNoTrackParticle ? std::string{"-1"} : std::to_string(majority.particle), majority.carried);
     }
     mTracks << text << std::flush;
     mInputs << std::flush;
     if (mVersions) {
-      writeVersions(iteration, parameters, frame, geometry);
+      writeVersions(iteration, parameters);
       writeClusters(iteration, parameters, frame, geometry, propagator, arena);
     }
     for (std::size_t judge = 0; judge < mJudges.size(); ++judge) {
@@ -175,16 +171,16 @@ class FollowedTrackStudy
 
  private:
   template <typename Observation>
-  void writeVersions(const Observation& iteration, const IterationParameters<Det>& parameters, const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry)
+  void writeVersions(const Observation& iteration, const IterationParameters<Det>& parameters)
   {
-    const auto& measurements = frame.measurements();
     for (std::size_t at = 0; at < iteration.trimVersions.size(); ++at) {
       for (const auto& version : iteration.trimVersions[at]) {
         const std::span<const std::uint32_t> rows{version.rows.index, version.count};
         const auto good = goodParticle(mTruth->rows, rows);
         const Scalar floor = parameters.minPtByClusters[version.count];
-        VersionRecord record{
+        const VersionRecord record{
           .good = good == kNoTrackParticle ? std::int64_t{-1} : static_cast<std::int64_t>(good),
+          .layers = layerMaskOf(mTruth->rows, rows),
           .track = mTrack + static_cast<std::uint32_t>(at),
           .iteration = iteration.iteration,
           .outward = version.outward,
@@ -194,9 +190,6 @@ class FollowedTrackStudy
           .limits = version.count >= parameters.minClustersAfterFollow && (!(floor > 0.F) || version.pt >= floor) ? 1U : 0U,
           .pt = version.pt,
         };
-        for (const auto row : rows) {
-          record.layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[row]).layer);
-        }
         writeRaw(mVersionRecords, &record, 1U);
         writeRaw(mVersionInputs, version.inputs.data(), version.inputs.size());
       }
@@ -263,6 +256,7 @@ class FollowedTrackStudy
         StepRecord record{
           .good = good == kNoTrackParticle ? std::int64_t{-1} : static_cast<std::int64_t>(good),
           .majority = hasParticle ? static_cast<std::int64_t>(majority.particle) : std::int64_t{-1},
+          .layers = layerMaskOf(mTruth->rows, rows),
           .track = mTrack + at,
           .step = k,
           .outward = track.outward,
@@ -274,7 +268,6 @@ class FollowedTrackStudy
           .pt = o2::gpu::CAMath::Abs(sinOf(fit.state.theta()) / fit.state.qOverP()),
         };
         for (std::uint32_t i = 0; i < track.count; ++i) {
-          record.layers |= std::uint64_t{1} << static_cast<std::uint32_t>(geometry.surface(measurements.surface[rows[i]]).layer);
           record.logChances += std::log(std::max(step.chance[i], std::numeric_limits<float>::min()));
           const auto cluster = recorded(evidence[i], hasParticle && mTruth->rows[rows[i]].carries(majority.particle));
           writeRaw(clusters, &cluster, 1U);

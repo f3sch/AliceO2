@@ -578,9 +578,7 @@ void writeFitResults(const std::string& path, const TrackStore<Det>& tracks, con
       if (it != truth->particles.end()) {
         mc = &it->second;
       }
-      for (const auto row : rows) {
-        layerMask |= std::uint64_t{1} << truth->rows[row].layer;
-      }
+      layerMask = layerMaskOf(truth->rows, rows);
     }
     out << track << ',' << static_cast<std::int32_t>(view.iteration[track]) << ',' << static_cast<std::int32_t>(view.status[track]) << ',' << rows.size() << ',' << layerMask
         << ',' << view.chi2[track] << ',' << view.ndf[track] << ',' << static_cast<std::int32_t>(view.kinks[track]) << ',' << (good != kNoTrackParticle) << ',' << particle

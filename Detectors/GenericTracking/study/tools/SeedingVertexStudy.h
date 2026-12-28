@@ -47,6 +47,7 @@
 #include "GenericTracking/Tracking/TimeFrame.h"
 #include "GenericTracking/Study/MCTruth.h"
 #include "GenericTracking/Study/SeedingVertexQA.h"
+#include "GenericTracking/Study/StudyHelpers.h"
 #include "GenericTracking/Study/TrackComparison.h"
 #include "GenericTracking/Study/Validation.h"
 
@@ -1122,11 +1123,7 @@ class SeedingVertexStudy
       if (c.trueTriplet && c.collision >= 0) {
         const auto& info = mParticles->at(c.particle);
         ptTrue = static_cast<double>(info.pt);
-        std::size_t bin = 0;
-        while (bin + 2U < kPtEdges.size() && ptTrue >= kPtEdges[bin + 1U]) {
-          ++bin;
-        }
-        into = {bin, std::abs(info.eta) < 1.F ? kPtEdges.size() - 1U : kPtEdges.size(), kPtEdges.size() + 1U};
+        into = {binIndex(kPtEdges, ptTrue) - 1U, std::abs(info.eta) < 1.F ? kPtEdges.size() - 1U : kPtEdges.size(), kPtEdges.size() + 1U};
       } else {
         into = {c.trueTriplet ? kPtEdges.size() + 2U : kPtEdges.size() + 3U};
       }
@@ -1352,10 +1349,7 @@ class SeedingVertexStudy
     std::array<std::uint64_t, kEdges.size()> covered{};
     for (std::size_t c = 0; c < mCollisions.size(); ++c) {
       const auto& collision = mCollisions[c];
-      std::size_t bin = 0;
-      while (bin + 1U < kEdges.size() && collision.inner >= kEdges[bin + 1U]) {
-        ++bin;
-      }
+      const auto bin = binIndex(kEdges, collision.inner) - 1U;
       ++all[bin];
       findable[bin] += collision.findable;
       if (result.best[c] >= 0) {
@@ -1473,10 +1467,7 @@ class SeedingVertexStudy
     std::array<std::uint32_t, kFindableEdges.size()> allByFindable{};
     std::array<std::uint32_t, kFindableEdges.size()> foundByFindable{};
     for (std::size_t c = 0; c < mCollisions.size(); ++c) {
-      std::size_t bin = 0;
-      while (bin + 1U < kFindableEdges.size() && mCollisions[c].findable >= kFindableEdges[bin + 1U]) {
-        ++bin;
-      }
+      const auto bin = binIndex(kFindableEdges, mCollisions[c].findable) - 1U;
       ++allByFindable[bin];
       foundByFindable[bin] += result.best[c] >= 0 ? 1U : 0U;
     }
@@ -2388,10 +2379,7 @@ class SeedingVertexStudy
       std::array<std::uint32_t, kEdges.size()> all{};
       std::array<std::uint32_t, kEdges.size()> foundIn{};
       for (std::size_t c = 0; c < mCollisions.size(); ++c) {
-        std::size_t bin = 0;
-        while (bin + 1U < kEdges.size() && mCollisions[c].findable >= kEdges[bin + 1U]) {
-          ++bin;
-        }
+        const auto bin = binIndex(kEdges, mCollisions[c].findable) - 1U;
         ++all[bin];
         const bool hit = run.score.best[c] >= 0;
         found += hit ? 1U : 0U;

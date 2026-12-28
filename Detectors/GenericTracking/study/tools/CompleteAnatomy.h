@@ -385,13 +385,10 @@ class CompleteAnatomy
       const std::int32_t pdg = found != mTruth->particles.end() ? found->second.pdg : 0;
       // The layers it crossed, its rows on later legs and its
       // overlaps (-1 without a timed path), its last iteration's SeedStage.
-      std::uint64_t crossed = 0U;
       std::int32_t back = -1;
       std::int32_t overlaps = -1;
       const auto& own = rowsOf(mFindable[index]);
-      for (const auto row : own) {
-        crossed |= std::uint64_t{1} << mTruth->rows[row].layer;
-      }
+      const auto crossed = layerMaskOf(mTruth->rows, own);
       if (timedAt(index)) {
         back = 0;
         overlaps = 0;
@@ -2083,16 +2080,8 @@ class CompleteAnatomy
       }
       std::string text = "  the not found by the anatomy's reason, against the last iteration's seeding stage:";
       for (std::uint32_t reason = 0; reason < kMissedReasons; ++reason) {
-        std::uint32_t total = 0U;
-        for (const auto n : cross[reason]) {
-          total += n;
-        }
-        if (total == 0U) {
-          continue;
-        }
-        text += std::format("\n    {} ({}):", kMissedNames[reason], total);
-        for (std::uint32_t s = 0; s < kSeedStages; ++s) {
-          text += cross[reason][s] != 0U ? std::format(" {} {};", kSeedStageNames[s], cross[reason][s]) : std::string{};
+        if (const auto total = std::accumulate(cross[reason].begin(), cross[reason].end(), 0U); total != 0U) {
+          text += std::format("\n    {} ({}):{}", kMissedNames[reason], total, filledBins(cross[reason], [](std::uint32_t s) { return kSeedStageNames[s]; }));
         }
       }
       std::cout << text << '\n';
@@ -2339,6 +2328,28 @@ class CompleteAnatomy
     }
     const auto n = mFindable.size();
     const auto pc = [&](std::uint32_t count) { return percent(count, n); };
+    const auto shortName = [](std::uint32_t reason) { return reason < kShortReasons ? kShortNames[reason] : "not replayed"; };
+    const auto missedName = [](std::uint32_t reason) { return kMissedNames[reason]; };
+    // The filled bins of \a counts, as `filledBins`, with their share of the class.
+    const auto shares = [&](const auto& counts, const auto& nameOf) {
+      std::string text;
+      for (std::uint32_t bin = 0; bin < counts.size(); ++bin) {
+        if (counts[bin] != 0U) {
+          text += std::format(" {} {} ({:.2f} %);", nameOf(bin), counts[bin], pc(counts[bin]));
+        }
+      }
+      return text;
+    };
+    // The class's particles \a select picks, by \a kink (`kinkBin`): "a/b/c/d", empty for none.
+    const auto kinkSplit = [&](const std::vector<std::uint8_t>& kink, const auto& select) {
+      std::array<std::uint32_t, 4> bins{};
+      for (std::uint32_t index = 0; index < n; ++index) {
+        if (select(index) && kink[index] < bins.size()) {
+          ++bins[kink[index]];
+        }
+      }
+      return bins == decltype(bins){} ? std::string{} : std::format("{}/{}/{}/{}", bins[0], bins[1], bins[2], bins[3]);
+    };
     std::cout << std::format(
       "complete anatomy: {} physical primaries on every layer of mask {}: complete {} ({:.2f} %), short {} ({:.2f} %), not found {} "
       "({:.2f} %); the replayed follow agrees with the iteration's on {} of {} tracks\n",
@@ -2363,11 +2374,7 @@ class CompleteAnatomy
       }
     }
     std::string line = "  short, by the decision that stopped it:";
-    for (std::uint32_t reason = 0; reason < kShortReasons; ++reason) {
-      if (stops[reason] != 0U) {
-        line += std::format(" {} {} ({:.2f} %);", kShortNames[reason], stops[reason], pc(stops[reason]));
-      }
-    }
+    line += shares(std::span{stops}.first(kShortReasons), shortName);
     std::cout << line << '\n';
     // The blocks of the follow's replay, on a run whose iterations followed
     // (none on the ITS: they would be empty or zero).
@@ -2379,11 +2386,7 @@ class CompleteAnatomy
         ++stopLayers[mStopLayer[index]];
       }
     }
-    for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-      if (stopLayers[layer] != 0U) {
-        line += std::format(" {}:{}", layer, stopLayers[layer]);
-      }
-    }
+    line += filledBins(stopLayers);
     std::cout << line << '\n';
     // What the passing step took instead of the own row,
     // inward; then the short of an outer layer, by the outward step.
@@ -2419,18 +2422,10 @@ class CompleteAnatomy
         }
       }
       line = std::format("  short of an outer layer ({}, {:.2f} %; outward walks replayed {}, {} agree), by the decision at the first it missed:", outShort, pc(outShort), mOutReplayed, mOutAgree);
-      for (std::uint32_t reason = 0; reason <= kShortReasons; ++reason) {
-        if (outStops[reason] != 0U) {
-          line += std::format(" {} {} ({:.2f} %);", reason < kShortReasons ? kShortNames[reason] : "not replayed", outStops[reason], pc(outStops[reason]));
-        }
-      }
+      line += shares(outStops, shortName);
       std::cout << line << '\n';
       line = "  short of an outer layer, by the first it missed:";
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (outLayers[layer] != 0U) {
-          line += std::format(" {}:{}", layer, outLayers[layer]);
-        }
-      }
+      line += filledBins(outLayers);
       std::cout << line << '\n';
       if (followed) {
         takenLine("  short of an outer layer, its own row passing, the row taken instead:", mOutStopTaken, mOutStop);
@@ -2479,11 +2474,7 @@ class CompleteAnatomy
             line += std::format(" [{}] {} {} {} {} {} {};", kKinkNames[kink], kinkBins[kink][0], kinkBins[kink][1], kinkBins[kink][2], kinkBins[kink][3], kinkBins[kink][4], kinkBins[kink][5]);
           }
           line += " outward rows taken:";
-          for (std::uint32_t count = 0; count <= kMaxClusters; ++count) {
-            if (rows[count] != 0U) {
-              line += std::format(" {}:{}", count, rows[count]);
-            }
-          }
+          line += filledBins(rows);
           std::cout << line << '\n';
         }
         for (const auto& [title, group] : {std::pair<const char*, const Increments*>{"refused (refit chi2, all own rows)", &mRefusedIncrements}, std::pair<const char*, const Increments*>{"control (complete, refit kept)", &mKeptIncrements}}) {
@@ -2504,12 +2495,8 @@ class CompleteAnatomy
               ++holders[mOutHolder[index]];
             }
           }
-          line = std::format("  short of an outer layer, {}: the own row on that layer at the end:", reason < kShortReasons ? kShortNames[reason] : "not replayed");
-          for (std::uint32_t kind = 0; kind < kHolderKinds; ++kind) {
-            if (holders[kind] != 0U) {
-              line += std::format(" {} {};", kHolderNames[kind], holders[kind]);
-            }
-          }
+          line = std::format("  short of an outer layer, {}: the own row on that layer at the end:", shortName(reason));
+          line += filledBins(holders, [](std::uint32_t kind) { return kHolderNames[kind]; });
           std::cout << line << '\n';
         }
       }
@@ -2520,16 +2507,13 @@ class CompleteAnatomy
       constexpr std::uint32_t kNextOutcomes = kNotVisited + 1U; // the step outcomes and "not visited"
       constexpr std::array<double, 6> kChi2Edges{0., 15., 25., 50., 100., 1.e300};
       const auto chi2Bins = [&](const std::vector<Scalar>& chi2, auto&& select) {
-        std::array<std::uint32_t, kChi2Edges.size() - 1U> bins{};
+        std::array<std::uint32_t, kChi2Edges.size() + 1U> bins{}; // the first and the last hold no chi2
         for (std::uint32_t index = 0; index < n; ++index) {
           if (select(index)) {
-            for (std::uint32_t bin = 0; bin + 1U < kChi2Edges.size(); ++bin) {
-              const auto value = static_cast<double>(chi2[index]);
-              bins[bin] += value >= kChi2Edges[bin] && value < kChi2Edges[bin + 1U] ? 1U : 0U;
-            }
+            ++bins[binIndex(kChi2Edges, static_cast<double>(chi2[index]))];
           }
         }
-        return std::format("gate-15 {} / 15-25 {} / 25-50 {} / 50-100 {} / >100 {}", bins[0], bins[1], bins[2], bins[3], bins[4]);
+        return std::format("gate-15 {} / 15-25 {} / 25-50 {} / 50-100 {} / >100 {}", bins[1], bins[2], bins[3], bins[4], bins[5]);
       };
       if (followed) {
         for (std::uint32_t outward = 0; outward < 2U; ++outward) {
@@ -2542,11 +2526,7 @@ class CompleteAnatomy
             }
           }
           std::string text = std::format("  {}, unconfirmed drops: the next step with the particle's own row there:", outward == 0U ? "inward" : "outward");
-          for (std::uint32_t outcome = 0; outcome < kNextOutcomes; ++outcome) {
-            if (counts[outcome] != 0U) {
-              text += std::format(" {} {};", outcomeName(outcome), counts[outcome]);
-            }
-          }
+          text += filledBins(counts, outcomeName);
           std::cout << text << '\n';
           std::cout << std::format("    its chi2 where the gate ({:.2f}) refused it: {}\n", static_cast<double>(mLastGate), chi2Bins(nextChi2, [&](std::uint32_t index) { return mFate[index] == kShortFate && next[index] == static_cast<std::uint8_t>(StepOutcome::kChi2); }));
           const auto& own = outward == 0U ? mInChi2 : mOutChi2;
@@ -2554,38 +2534,18 @@ class CompleteAnatomy
           std::cout << std::format("    the own row refused by the gate at the deciding step, its chi2: {}\n", chi2Bins(own, [&](std::uint32_t index) { return mFate[index] == kShortFate && stop[index] == kChi2; }));
           // The particle's true kink over the step that refused its next row:
           // by that step's outcome on the own row.
-          const auto& dropKink = outward == 0U ? mInDropKink : mOutDropKink;
-          std::string kinkText = "    the particle's true kink over that next step, over theta0 (<= 3 / 3-5 / > 5 / no hits), by the step's outcome on the own row:";
-          for (std::uint32_t outcome = 0; outcome < kNextOutcomes; ++outcome) {
-            std::array<std::uint32_t, 4> bins{};
-            for (std::uint32_t index = 0; index < n; ++index) {
-              if (mFate[index] == kShortFate && next[index] == outcome && dropKink[index] < 4U) {
-                ++bins[dropKink[index]];
+          const auto kinkLine = [&](std::string kinks, const std::vector<std::uint8_t>& kink) {
+            for (std::uint32_t outcome = 0; outcome < kNextOutcomes; ++outcome) {
+              if (const auto split = kinkSplit(kink, [&](std::uint32_t index) { return mFate[index] == kShortFate && next[index] == outcome; }); !split.empty()) {
+                kinks += std::format(" {} {};", outcomeName(outcome), split);
               }
             }
-            if (bins[0] + bins[1] + bins[2] + bins[3] != 0U) {
-              kinkText += std::format(" {} {}/{}/{}/{};", outcomeName(outcome), bins[0], bins[1], bins[2], bins[3]);
-            }
-          }
-          std::cout << kinkText << '\n';
+            std::cout << kinks << '\n';
+          };
+          kinkLine("    the particle's true kink over that next step, over theta0 (<= 3 / 3-5 / > 5 / no hits), by the step's outcome on the own row:", outward == 0U ? mInDropKink : mOutDropKink);
           // The same over the step before, the one that took the dropped row
           // (outward: the step from the layer below the gap, mOutStepKink).
-          const auto& stepKink = outward == 0U ? mInStepKink : mOutStepKink;
-          kinkText =
-            "    the particle's true kink over the step before, the one that took the dropped row (<= 3 / 3-5 / > 5 / no hits), by the next step's outcome on "
-            "the own row:";
-          for (std::uint32_t outcome = 0; outcome < kNextOutcomes; ++outcome) {
-            std::array<std::uint32_t, 4> bins{};
-            for (std::uint32_t index = 0; index < n; ++index) {
-              if (mFate[index] == kShortFate && next[index] == outcome && stepKink[index] < 4U) {
-                ++bins[stepKink[index]];
-              }
-            }
-            if (bins[0] + bins[1] + bins[2] + bins[3] != 0U) {
-              kinkText += std::format(" {} {}/{}/{}/{};", outcomeName(outcome), bins[0], bins[1], bins[2], bins[3]);
-            }
-          }
-          std::cout << kinkText << '\n';
+          kinkLine("    the particle's true kink over the step before, the one that took the dropped row (<= 3 / 3-5 / > 5 / no hits), by the next step's outcome on the own row:", outward == 0U ? mInStepKink : mOutStepKink);
         }
       }
       // The outward decisions: the particle's true kink over the step from
@@ -2596,14 +2556,8 @@ class CompleteAnatomy
             "  short of an outer layer, by the decision at the first it missed, the particle's true kink over the step from the layer below (<= 3 / 3-5 / > 5 "
             "theta0 / no hits):";
           for (std::uint32_t reason = 0; reason <= kShortReasons; ++reason) {
-            std::array<std::uint32_t, 4> bins{};
-            for (std::uint32_t index = 0; index < n; ++index) {
-              if (mFate[index] == kShortFate && mStop[index] == kGapInside && mOutStop[index] == reason && mOutStepKink[index] < 4U) {
-                ++bins[mOutStepKink[index]];
-              }
-            }
-            if (bins[0] + bins[1] + bins[2] + bins[3] != 0U) {
-              text += std::format(" {} {}/{}/{}/{};", reason < kShortReasons ? kShortNames[reason] : "not replayed", bins[0], bins[1], bins[2], bins[3]);
+            if (const auto split = kinkSplit(mOutStepKink, [&](std::uint32_t index) { return mFate[index] == kShortFate && mStop[index] == kGapInside && mOutStop[index] == reason; }); !split.empty()) {
+              text += std::format(" {} {};", shortName(reason), split);
             }
           }
           std::cout << text << '\n';
@@ -2618,7 +2572,7 @@ class CompleteAnatomy
               continue;
             }
             const double pt = truePt(mTruth->particles.find(mFindable[index]));
-            if (std::cmp_not_equal(std::ranges::upper_bound(kWalkPtEdges, pt) - kWalkPtEdges.begin(), bin)) {
+            if (binIndex(kWalkPtEdges, pt) != bin) {
               continue;
             }
             ++total;
@@ -2632,17 +2586,9 @@ class CompleteAnatomy
             continue;
           }
           std::string byPt = std::format("  short of an outer layer, pT {} GeV: {} (the own row taken and dropped after, by the unconfirmed drop: {}); by the decision:", kWalkPtNames[bin], total, dropped);
-          for (std::uint32_t reason = 0; reason <= kShortReasons; ++reason) {
-            if (stopsByPt[reason] != 0U) {
-              byPt += std::format(" {} {};", reason < kShortReasons ? kShortNames[reason] : "not replayed", stopsByPt[reason]);
-            }
-          }
+          byPt += filledBins(stopsByPt, shortName);
           byPt += " | by the first layer missed:";
-          for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-            if (layersByPt[layer] != 0U) {
-              byPt += std::format(" {}:{}", layer, layersByPt[layer]);
-            }
-          }
+          byPt += filledBins(layersByPt);
           std::cout << byPt << '\n';
         }
       }
@@ -2675,11 +2621,7 @@ class CompleteAnatomy
       }
     }
     line = "  not found (the last iteration's cuts):";
-    for (std::uint32_t reason = 0; reason < kMissedReasons; ++reason) {
-      if (missed[reason] != 0U) {
-        line += std::format(" {} {} ({:.2f} %);", kMissedNames[reason], missed[reason], pc(missed[reason]));
-      }
-    }
+    line += shares(missed, missedName);
     std::cout << line << '\n';
     // The same above and below the last iteration's pT floor: a
     // road refused by the triplet's curvature below the floor is the floor.
@@ -2701,11 +2643,7 @@ class CompleteAnatomy
           }
         }
         std::string text = std::format("  not found, pT {} the last floor {:.2f} GeV ({} of {}):", above ? "at or above" : "below", floor, total, population);
-        for (std::uint32_t reason = 0; reason < kMissedReasons; ++reason) {
-          if (part[reason] != 0U) {
-            text += std::format(" {} {};", kMissedNames[reason], part[reason]);
-          }
-        }
+        text += filledBins(part, missedName);
         // Of those with no road (made, or its rows sharing no time), the
         // first graph predicate refusing the true rows.
         std::array<std::uint32_t, kGraphReasons + 1U> graph{};
@@ -2716,23 +2654,13 @@ class CompleteAnatomy
           }
         }
         text += " | no road made or its rows sharing no time, by the first predicate refusing the true rows:";
-        for (std::uint32_t reason = 0; reason <= kGraphReasons; ++reason) {
-          if (graph[reason] != 0U) {
-            text += std::format(" {} {};", reason < kGraphReasons ? kGraphNames[reason] : "not audited", graph[reason]);
-          }
-        }
+        text += filledBins(graph, [](std::uint32_t reason) { return reason < kGraphReasons ? kGraphNames[reason] : "not audited"; });
         // The roads refused whole, by their largest true kink over the
         // road's layers.
         for (const auto reason : {kRoadChi2, kBeamLine}) {
-          std::array<std::uint32_t, 4> bins{};
-          for (std::uint32_t index = 0; index < n; ++index) {
-            const double pt = truePt(mTruth->particles.find(mFindable[index]));
-            if ((pt >= floor) == above && mFate[index] == kNotFound && mReason[index] == reason) {
-              ++bins[mMissedKink[index]];
-            }
-          }
-          if (bins[0] + bins[1] + bins[2] + bins[3] != 0U) {
-            text += std::format(" | {} by the road's true kink (<= 3 / 3-5 / > 5 theta0 / no hits): {}/{}/{}/{}", kMissedNames[reason], bins[0], bins[1], bins[2], bins[3]);
+          const auto split = kinkSplit(mMissedKink, [&](std::uint32_t index) { return mFate[index] == kNotFound && mReason[index] == reason && (truePt(mTruth->particles.find(mFindable[index])) >= floor) == above; });
+          if (!split.empty()) {
+            text += std::format(" | {} by the road's true kink (<= 3 / 3-5 / > 5 theta0 / no hits): {}", kMissedNames[reason], split);
           }
         }
         std::cout << text << '\n';
@@ -3537,117 +3465,55 @@ class CompleteAnatomy
     }
     std::string text = std::format("  fakes after iteration {}, by where they came from (by length):", iteration.iteration);
     for (std::uint32_t kind = 0; kind < kKinds; ++kind) {
-      std::uint32_t total = 0U;
-      std::string lengths;
-      for (std::uint32_t length = 0; length <= kMaxClusters; ++length) {
-        total += kinds[kind][length];
-        if (kinds[kind][length] != 0U) {
-          lengths += std::format(" {}:{}", length, kinds[kind][length]);
-        }
-      }
-      if (total != 0U) {
-        text += std::format("\n    {} {} ({} )", kKindNames[kind], total, lengths);
+      if (const auto total = std::accumulate(kinds[kind].begin(), kinds[kind].end(), 0U); total != 0U) {
+        text += std::format("\n    {} {} ({} )", kKindNames[kind], total, filledBins(kinds[kind]));
       }
     }
     if (std::ranges::any_of(kinds[kRoadFake], [](std::uint32_t count) { return count != 0U; })) {
       text += std::format("\n    own road fakes: wrong rows 1: {}, 2: {}, 3+: {}; their road's wrong rows by layer:", roadWrong[1], roadWrong[2], roadWrong[3]);
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (roadWrongLayer[layer] != 0U) {
-          text += std::format(" {}:{}", layer, roadWrongLayer[layer]);
-        }
-      }
+      text += filledBins(roadWrongLayer);
       text += std::format(
         "; mostly the track of: the class {}, a physical primary missing a layer of the mask {}, one below the pT floor {}, not a primary {}, "
         "unknown {}; its own row on a wrong row's layer: none {}, held {}, free {}",
         roadWhose[0], roadWhose[1], roadWhose[2], roadWhose[3], roadWhose[4], roadOwnThere[0], roadOwnThere[1], roadOwnThere[2]);
       text += "; the road's innermost layer:";
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (roadFakeInner[layer] != 0U) {
-          text += std::format(" {}:{}", layer, roadFakeInner[layer]);
-        }
-      }
+      text += filledBins(roadFakeInner);
     }
     if (std::ranges::any_of(kinds[kFollowFake], [](std::uint32_t count) { return count != 0U; })) {
       text += "\n    own follow fakes: the first wrong row's layer:";
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (followWrongLayer[layer] != 0U) {
-          text += std::format(" {}:{}", layer, followWrongLayer[layer]);
-        }
-      }
+      text += filledBins(followWrongLayer);
       text += "; the road's innermost layer:";
-      for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-        if (followRoadInner[layer] != 0U) {
-          text += std::format(" {}:{}", layer, followRoadInner[layer]);
-        }
-      }
+      text += filledBins(followRoadInner);
     }
     text += "\n    own good tracks, the road's innermost layer:";
-    for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-      if (goodRoadInner[layer] != 0U) {
-        text += std::format(" {}:{}", layer, goodRoadInner[layer]);
+    text += filledBins(goodRoadInner);
+    constexpr std::array<const char*, 2> kWalks{"inward", "outward"};
+    const auto ownLine = [&](const std::string& title, const std::array<std::uint32_t, kOwnStatuses>& counts) {
+      if (const auto total = std::accumulate(counts.begin(), counts.end(), 0U); total != 0U) {
+        text += std::format("\n      {} {} |{}", title, total, filledBins(counts, ownName));
       }
-    }
+    };
     text += "\n    the first wrong row a follow added, by the walk and the step that took it | the particle's own row at that step:";
     for (std::uint32_t walk = 0; walk < 2U; ++walk) {
       for (std::uint32_t source = 0; source < kSources; ++source) {
-        std::uint32_t total = 0U;
-        std::string own;
-        for (std::uint32_t status = 0; status < kOwnStatuses; ++status) {
-          total += sources[walk][source][status];
-          if (sources[walk][source][status] != 0U) {
-            own += std::format(" {} {};", ownName(status), sources[walk][source][status]);
-          }
-        }
-        if (total != 0U) {
-          text += std::format("\n      {}, {} {} |{}", walk == 0U ? "inward" : "outward", kSourceNames[source], total, own);
-        }
+        ownLine(std::format("{}, {}", kWalks[walk], kSourceNames[source]), sources[walk][source]);
       }
     }
     text += "\n    the same by the particle's pT:";
     for (std::uint32_t walk = 0; walk < 2U; ++walk) {
       for (std::uint32_t bin = 0; bin < kPtEdges.size(); ++bin) {
-        std::uint32_t total = 0U;
-        std::string own;
-        for (std::uint32_t status = 0; status < kOwnStatuses; ++status) {
-          total += byPt[walk][bin][status];
-          if (byPt[walk][bin][status] != 0U) {
-            own += std::format(" {} {};", ownName(status), byPt[walk][bin][status]);
-          }
-        }
-        if (total != 0U) {
-          text += std::format("\n      {}, pT {} GeV {} |{}", walk == 0U ? "inward" : "outward", kPtNames[bin], total, own);
-        }
+        ownLine(std::format("{}, pT {} GeV", kWalks[walk], kPtNames[bin]), byPt[walk][bin]);
       }
     }
     text += "\n    the same for the class's particles:";
     for (std::uint32_t walk = 0; walk < 2U; ++walk) {
       for (std::uint32_t source = 0; source < kSources; ++source) {
-        std::uint32_t total = 0U;
-        std::string own;
-        for (std::uint32_t status = 0; status < kOwnStatuses; ++status) {
-          total += classSources[walk][source][status];
-          if (classSources[walk][source][status] != 0U) {
-            own += std::format(" {} {};", ownName(status), classSources[walk][source][status]);
-          }
-        }
-        if (total != 0U) {
-          text += std::format("\n      {}, {} {} |{}", walk == 0U ? "inward" : "outward", kSourceNames[source], total, own);
-        }
+        ownLine(std::format("{}, {}", kWalks[walk], kSourceNames[source]), classSources[walk][source]);
       }
     }
     text += "\n    the class's particles, by the first wrong row's layer | the particle's own row at that step:";
     for (std::uint32_t layer = 0; layer < kLayers; ++layer) {
-      std::uint32_t total = 0U;
-      std::string own;
-      for (std::uint32_t status = 0; status < kOwnStatuses; ++status) {
-        total += classByLayer[layer][status];
-        if (classByLayer[layer][status] != 0U) {
-          own += std::format(" {} {};", ownName(status), classByLayer[layer][status]);
-        }
-      }
-      if (total != 0U) {
-        text += std::format("\n      layer {} {} |{}", layer, total, own);
-      }
+      ownLine(std::format("layer {}", layer), classByLayer[layer]);
     }
     mTransitionLines.push_back(text);
   }
@@ -3705,16 +3571,9 @@ class CompleteAnatomy
     for (std::uint32_t direction = 0; direction < 2U; ++direction) {
       for (std::uint32_t own = 0; own < 2U; ++own) {
         for (std::uint32_t bin = 0; bin < kPtEdges.size(); ++bin) {
-          std::uint32_t total = 0U;
-          std::string seen;
-          for (std::uint32_t kind = 0; kind < kSeenKinds; ++kind) {
-            total += counts[direction][own][bin][kind];
-            if (counts[direction][own][bin][kind] != 0U) {
-              seen += std::format(" {} {};", kSeenNames[kind], counts[direction][own][bin][kind]);
-            }
-          }
-          if (total != 0U) {
-            text += std::format("\n    {}, dropped {} row, pT {} GeV {} |{}", direction == 0U ? "inward" : "outward", own == 0U ? "the particle's" : "another's", kPtNames[bin], total, seen);
+          const auto& seen = counts[direction][own][bin];
+          if (const auto total = std::accumulate(seen.begin(), seen.end(), 0U); total != 0U) {
+            text += std::format("\n    {}, dropped {} row, pT {} GeV {} |{}", direction == 0U ? "inward" : "outward", own == 0U ? "the particle's" : "another's", kPtNames[bin], total, filledBins(seen, [&](std::uint32_t kind) { return kSeenNames[kind]; }));
           }
         }
       }
@@ -3981,10 +3840,9 @@ class CompleteAnatomy
         const auto found = particle == kNoTrackParticle ? mTruth->particles.end() : mTruth->particles.find(particle);
         const double pt = truePt(found);
         const bool trackGood = goodParticle(mTruth->rows, rows) != kNoTrackParticle;
-        std::uint64_t trackLayers = 0U;
+        const auto trackLayers = layerMaskOf(mTruth->rows, rows);
         std::uint64_t ownLayers = 0U;
         for (const auto row : rows) {
-          trackLayers |= std::uint64_t{1} << mTruth->rows[row].layer;
           ownLayers |= particle != kNoTrackParticle && mTruth->rows[row].carries(particle) ? std::uint64_t{1} << mTruth->rows[row].layer : 0U;
         }
         const auto distance = distanceFromVertex(found);
@@ -4570,10 +4428,7 @@ class CompleteAnatomy
       if (chain == nullptr) {
         continue;
       }
-      std::uint64_t rowLayers = 0U;
-      for (const auto row : chain->rows) {
-        rowLayers |= std::uint64_t{1} << layerOf(row);
-      }
+      const auto rowLayers = layerMaskOf(mTruth->rows, chain->rows);
       if ((rowLayers & Detector<Det>::inactiveLayers) == 0U) {
         continue;
       }
@@ -4583,14 +4438,8 @@ class CompleteAnatomy
       }
       const auto found = mTruth->particles.find(particle);
       const auto& walk = replay.outward.front();
-      std::uint64_t roadLayers = 0U;
-      for (std::uint8_t i = 0; i < replay.roadCount; ++i) {
-        roadLayers |= std::uint64_t{1} << layerOf(replay.road.index[i]);
-      }
-      std::uint64_t walkLayers = 0U;
-      for (const auto row : walk.raw) {
-        walkLayers |= std::uint64_t{1} << layerOf(row);
-      }
+      const auto roadLayers = layerMaskOf(mTruth->rows, std::span{replay.road.index, replay.roadCount});
+      const auto walkLayers = layerMaskOf(mTruth->rows, walk.raw);
       const auto tailFrom = std::min(walk.tailFrom, static_cast<std::uint32_t>(walk.steps.size()));
       const std::int64_t tailSteps = walk.tailFrom == std::numeric_limits<std::uint32_t>::max() ? -1 : static_cast<std::int64_t>(walk.steps.size() - tailFrom);
       // The call that ended the walk at a hole: the last hole of its last walk step.
@@ -4737,12 +4586,8 @@ class CompleteAnatomy
       for (const auto* segment : segments) {
         hitLayers |= std::uint64_t{1} << geometry.surface(static_cast<SensorID>(segment->chip)).layer;
       }
-      std::uint64_t rowLayers = 0U;
-      if (const auto* rows = mChains->find(particle); rows != nullptr) {
-        for (const auto row : rows->rows) {
-          rowLayers |= std::uint64_t{1} << mTruth->rows[row].layer;
-        }
-      }
+      const auto* chain = mChains->find(particle);
+      const auto rowLayers = chain != nullptr ? layerMaskOf(mTruth->rows, chain->rows) : 0U;
       const auto distance = distanceFromVertex(mTruth->particles.find(particle));
       const auto tally = [&](const Walk& walk, std::uint32_t direction) {
         if (!walk.agrees) {
@@ -4949,14 +4794,7 @@ class CompleteAnatomy
         ++unfitted[population];
         continue;
       }
-      const auto binOf = [&](Scalar value) {
-        std::uint32_t bin = 0U;
-        while (bin < kChi2Edges.size() && static_cast<double>(value) >= kChi2Edges[bin]) {
-          ++bin;
-        }
-        return bin;
-      };
-      ++chi2s[population][binOf(chi2)];
+      ++chi2s[population][binIndex(kChi2Edges, static_cast<double>(chi2))];
     }
     std::string text = std::format("  the road ends after iteration {} (its own roads; the allowance's tests each needs, against its nominal twin):", iteration.iteration);
     constexpr std::array<const char*, 4> kNeedNames{"outer triplet", "inner triplet", "last-step kink", "beam tail"};
@@ -6522,9 +6360,7 @@ class CompleteAnatomy
       for (std::uint32_t i = 0; i < kOwnTheres; ++i) {
         text += std::format(" {}{}", t.own[i], i + 1U < kOwnTheres ? " /" : " |");
       }
-      for (std::uint32_t i = 0; i < kLineages; ++i) {
-        text += t.taken[i] != 0U ? std::format(" {} {};", kLineageNames[i], t.taken[i]) : std::string{};
-      }
+      text += filledBins(t.taken, [](std::uint32_t lineage) { return kLineageNames[lineage]; });
       text += std::format(
         " | {} / {} / {} / {} ({:.2f}) | {} / {} / {}; {} / {} / {} | {} / {} (of {}) / {} ({}) | {} / {} ({}) | {} / {} / {} (of {}), {} / {}, {} | "
         "{} / {} / {}",
