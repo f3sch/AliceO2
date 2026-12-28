@@ -194,7 +194,7 @@ struct TrackTruth {
   if (!label.isSet()) {
     return -1;
   }
-  return static_cast<std::int64_t>((static_cast<std::uint64_t>(label.getSourceID()) << o2::MCCompLabel::nbitsEvID) | static_cast<std::uint64_t>(label.getEventID()));
+  return static_cast<std::int64_t>(collisionOf(label));
 }
 
 } // namespace pv_association

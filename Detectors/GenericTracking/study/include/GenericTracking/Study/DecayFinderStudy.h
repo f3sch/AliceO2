@@ -652,7 +652,7 @@ template <DetectorLayout Det>
       const auto& c = vertex.covariance;
       auto& record = out.vertices.emplace_back(DecayFinderVertexRecord{.timeframe = event.timeframe, .vertex = v, .contributors = vertex.contributors, .t0Contributors = vertex.t0Contributors, .collision = FinderGroups::kNoCollision, .fraction = label.getCorrWeight(), .x = vertex.position[0], .y = vertex.position[1], .z = vertex.position[2], .sX = std::sqrt(c[0]), .sY = std::sqrt(c[2]), .sZ = std::sqrt(c[5]), .cXY = c[1], .chi2 = vertex.chi2});
       if (label.isSet()) {
-        record.collision = (static_cast<std::uint64_t>(label.getSourceID()) << o2::MCCompLabel::nbitsEvID) | static_cast<std::uint64_t>(label.getEventID());
+        record.collision = collisionOf(label);
         if (const auto mc = event.collisions->find(record.collision); mc != event.collisions->end()) {
           record.mcX = static_cast<float>(mc->second[0]);
           record.mcY = static_cast<float>(mc->second[1]);
@@ -662,7 +662,7 @@ template <DetectorLayout Det>
     }
     for (const auto v : out.groups.point) {
       const auto& label = labels[static_cast<std::uint32_t>(v)];
-      out.collision.push_back(label.isSet() ? (static_cast<std::uint64_t>(label.getSourceID()) << o2::MCCompLabel::nbitsEvID) | static_cast<std::uint64_t>(label.getEventID()) : FinderGroups::kNoCollision);
+      out.collision.push_back(label.isSet() ? collisionOf(label) : FinderGroups::kNoCollision);
       out.vertex.push_back(v);
     }
     return out;

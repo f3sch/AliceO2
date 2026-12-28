@@ -274,8 +274,7 @@ void writePVFragmentAnatomy(const std::string& prefix, const PrimaryVertexAnatom
     std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> byCollision;
     for (std::uint32_t v = 0; v < vertices.size(); ++v) {
       if (labels[v].isSet()) {
-        const auto collision = (static_cast<std::uint64_t>(labels[v].getSourceID()) << o2::MCCompLabel::nbitsEvID) | static_cast<std::uint64_t>(labels[v].getEventID());
-        byCollision[collision].push_back(v);
+        byCollision[collisionOf(labels[v])].push_back(v);
       }
     }
     std::vector<std::vector<std::uint32_t>> finderTracks(finderVertices);
@@ -305,8 +304,7 @@ void writePVFragmentAnatomy(const std::string& prefix, const PrimaryVertexAnatom
     }
     std::ranges::sort(keys);
     for (const auto v : keys) {
-      const auto& label = labels[v];
-      const auto& group = byCollision.at((static_cast<std::uint64_t>(label.getSourceID()) << o2::MCCompLabel::nbitsEvID) | static_cast<std::uint64_t>(label.getEventID()));
+      const auto& group = byCollision.at(collisionOf(labels[v]));
       const auto own = candidateOf[finderOf[v]];
       const bool ownFormed = records[own].parent == kNone;
       const auto& ownCourse = anatomy.candidates[own];
