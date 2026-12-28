@@ -64,7 +64,7 @@ BOOST_AUTO_TEST_CASE(PropagationClosesOnItsOwnHelixWithinOneMicron)
     const double charge = trial % 2 == 0 ? 1. : -1.;
     const double radius = sample(0., 90.);
     const double azimuth = sample(-kPi<double>, kPi<double>);
-    const auto from = plane(radius * std::cos(azimuth), radius * std::sin(azimuth), sample(-300., 300.), sample(-kPi<double>, kPi<double>), trial % 3 == 0, 1);
+    const auto from = planeAt(radius * std::cos(azimuth), radius * std::sin(azimuth), sample(-300., 300.), sample(-kPi<double>, kPi<double>), trial % 3 == 0, 1);
 
     BoundTrackState initial;
     initial.surface = from.id;
@@ -96,7 +96,7 @@ BOOST_AUTO_TEST_CASE(PropagationClosesOnItsOwnHelixWithinOneMicron)
     const double endX = origin[0] + along * std::cos(static_cast<double>(initial.phi())) - across * std::sin(static_cast<double>(initial.phi()));
     const double endY = origin[1] + along * std::sin(static_cast<double>(initial.phi())) + across * std::cos(static_cast<double>(initial.phi()));
     const double endZ = origin[2] + path * std::cos(static_cast<double>(initial.theta()));
-    auto to = plane(endX, endY, endZ, sample(-kPi<double>, kPi<double>), trial % 3 == 1, 2);
+    auto to = planeAt(endX, endY, endZ, sample(-kPi<double>, kPi<double>), trial % 3 == 1, 2);
     // Slide the target's origin inside its own plane. The plane is unchanged,
     // but the crossing is no longer at its centre -- and the offset along the
     // line is what a grazing crossing amplifies, so a sweep that always lands
@@ -126,7 +126,7 @@ BOOST_AUTO_TEST_CASE(GrazingHalfTurnAndStraightLimitsStayWithinOneMicron)
 {
   Worst worst;
   const Propagator prop;
-  const auto from = plane(80., -70., 290., 0.3, false, 1);
+  const auto from = planeAt(80., -70., 290., 0.3, false, 1);
 
   for (const double phi : {-3.1, -1.7, -0.01, 0., 0.6, 2.7, 3.1}) {
     for (const double theta : {0.05, 0.3, 0.5 * kPi<double>, 2.9}) {
@@ -151,7 +151,7 @@ BOOST_AUTO_TEST_CASE(GrazingHalfTurnAndStraightLimitsStayWithinOneMicron)
             const double middle = static_cast<double>(initial.phi()) + 0.5 * actualTurn;
             const double chord = path * std::sin(static_cast<double>(initial.theta())) * sinc(0.5 * actualTurn);
             const double normal = static_cast<double>(initial.phi()) + actualTurn + std::acos(incidence / std::sin(theta));
-            auto to = plane(80. + chord * std::cos(middle), -70. + chord * std::sin(middle), 290. + path * std::cos(static_cast<double>(initial.theta())), normal, false, 2);
+            auto to = planeAt(80. + chord * std::cos(middle), -70. + chord * std::sin(middle), 290. + path * std::cos(static_cast<double>(initial.theta())), normal, false, 2);
             slideOrigin(to, offset, 0.);
 
             auto state = initial;

@@ -13,23 +13,14 @@
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Tracking/Propagator.h"
 
+#include "TestPlanes.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 namespace o2::gtrk::propagation_precision
 {
-
-inline TrackingSurface plane(double x, double y, double z, double angle, bool disc, SensorID id)
-{
-  const Scalar origin[3]{static_cast<Scalar>(x), static_cast<Scalar>(y), static_cast<Scalar>(z)};
-  const auto sinAngle = static_cast<Scalar>(std::sin(angle));
-  const auto cosAngle = static_cast<Scalar>(std::cos(angle));
-  TrackingSurface result = disc ? discPlane(origin, sinAngle, cosAngle) : radialPlane(origin, sinAngle, cosAngle);
-  result.id = id;
-  result.bounds = {.halfX = 1.e5F, .halfY = 1.e5F};
-  return result;
-}
 
 /// Slide \a surface's origin by \a offset0 and \a offset1 along its own
 /// axes: the same plane, its centre elsewhere.

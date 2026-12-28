@@ -201,7 +201,7 @@ BOOST_AUTO_TEST_CASE(DevicePropagationClosesWithinOneMicron)
     const double radius = sample(0., 90.);
     const double azimuth = sample(-kPi<double>, kPi<double>);
     PropagationProbe probe;
-    probe.from = plane(radius * std::cos(azimuth), radius * std::sin(azimuth), sample(-300., 300.), sample(-kPi<double>, kPi<double>), trial % 3 == 0, 1);
+    probe.from = planeAt(radius * std::cos(azimuth), radius * std::sin(azimuth), sample(-300., 300.), sample(-kPi<double>, kPi<double>), trial % 3 == 0, 1);
     auto& state = probe.before;
     state.surface = probe.from.id;
     state.par[kLoc0] = static_cast<Scalar>(sample(-1.5, 1.5));
@@ -227,7 +227,7 @@ BOOST_AUTO_TEST_CASE(DevicePropagationClosesWithinOneMicron)
     const double endX = origin[0] + along * std::cos(static_cast<double>(state.phi())) - across * std::sin(static_cast<double>(state.phi()));
     const double endY = origin[1] + along * std::sin(static_cast<double>(state.phi())) + across * std::cos(static_cast<double>(state.phi()));
     const double endZ = origin[2] + path * std::cos(static_cast<double>(state.theta()));
-    probe.to = plane(endX, endY, endZ, sample(-kPi<double>, kPi<double>), trial % 3 == 1, 2);
+    probe.to = planeAt(endX, endY, endZ, sample(-kPi<double>, kPi<double>), trial % 3 == 1, 2);
     const double offsets[2]{sample(-5., 5.), sample(-5., 5.)};
     slideOrigin(probe.to, offsets[0], offsets[1]);
     probes.push_back(probe);

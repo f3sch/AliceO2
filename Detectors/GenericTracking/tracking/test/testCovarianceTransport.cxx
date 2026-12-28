@@ -25,6 +25,7 @@
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
 #include "Oracles.h"
+#include "TestPlanes.h"
 
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/normal_distribution.hpp>
@@ -41,24 +42,6 @@
 
 namespace o2::gtrk
 {
-
-static TrackingSurface barrelPlane(double x, SensorID id)
-{
-  const Scalar origin[3]{static_cast<Scalar>(x), 0.F, 0.F};
-  TrackingSurface s = radialPlane(origin, 0.F, 1.F);
-  s.bounds = SurfaceBounds{.halfX = 1e6F, .halfY = 1e6F};
-  s.id = id;
-  return s;
-}
-
-static TrackingSurface discAt(double z, SensorID id)
-{
-  const Scalar origin[3]{0.F, 0.F, static_cast<Scalar>(z)};
-  TrackingSurface s = discPlane(origin, 0.F, 1.F);
-  s.bounds = SurfaceBounds{.halfX = 1e6F, .halfY = 1e6F};
-  s.id = id;
-  return s;
-}
 
 static BoundTrackState makeState(SensorID id, double phi, double theta, double qOverP)
 {
