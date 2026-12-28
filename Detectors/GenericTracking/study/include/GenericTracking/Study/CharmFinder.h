@@ -170,10 +170,10 @@ struct CharmFinderDecayRecord {
   FitColumns fit{};            ///< its own candidate's
   float pointChi2 = kNaN;
   ResidualColumns residuals{};
-  float productionOffset = 0.F; ///< its production point's distance from its collision's vertex [cm] (a non-prompt D)
-  float mcPointChi2 = kNaN;     ///< its own candidate's production chi2 at the MC collision vertex (exact)
-  float qOverPPullMax = kNaN;   ///< its own tracks' refits at their first rows against the MC: the largest |q/p pull|
-  float anglePullMax = kNaN;    ///< and the largest |phi| or |theta pull|
+  float productionOffset = kNaN; ///< its production point's distance from its collision's vertex [cm] (a non-prompt D), NaN without that collision
+  float mcPointChi2 = kNaN;      ///< its own candidate's production chi2 at the MC collision vertex (exact)
+  float qOverPPullMax = kNaN;    ///< its own tracks' refits at their first rows against the MC: the largest |q/p pull|
+  float anglePullMax = kNaN;     ///< and the largest |phi| or |theta pull|
 
   template <typename Visit>
   void columns(const Visit& visit) const

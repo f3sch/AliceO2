@@ -976,8 +976,8 @@ template <DetectorLayout Det>
     const auto& decayPoint = decayPointOf(trees, member);
     const auto rapidities = rapiditiesOf(member.momentum, particleMass(member.pdg));
     charm.record = {.timeframe = event.timeframe, .particle = member.id, .pdg = member.pdg, .hypothesis = static_cast<std::uint8_t>(k), .flight = static_cast<float>(std::hypot(decayPoint[0] - member.vertex[0], decayPoint[1] - member.vertex[1], decayPoint[2] - member.vertex[2])), .pt = static_cast<float>(std::hypot(member.momentum[0], member.momentum[1])), .eta = rapidities.eta, .y = rapidities.y, .ptMin = ptMin, .depth = shape.depth};
-    if (const auto mc = event.collisions->find(collisionOf(member.id)); mc != event.collisions->end()) {
-      charm.record.productionOffset = static_cast<float>(std::hypot(member.vertex[0] - mc->second[0], member.vertex[1] - mc->second[1], member.vertex[2] - mc->second[2]));
+    if (const auto offset = productionOffset(*event.collisions, member.id, member.vertex)) {
+      charm.record.productionOffset = static_cast<float>(*offset);
     }
     charmOfMother.emplace(member.id, charms.size());
     charms.push_back(charm);
