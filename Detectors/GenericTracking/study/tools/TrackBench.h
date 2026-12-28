@@ -2714,16 +2714,7 @@ std::int32_t track(const Options& options) // NOLINT(readability-function-size):
     funnel.reset();
     vertexStudy.reset();
     if (options.vertexStudy && last) {
-      vertexStudy.emplace(frame, truth->rows, truth->particles, 0U, param.seedingVertexerMinPtGeV, comparison, workflow::seedingVertexerSettings(param),
-                          typename study::SeedingVertexStudy<Det, Controller>::Settings{
-                            .windowUM = param.seedingVertexerWindowUM,
-                            .claimUM = param.seedingVertexerClaimUM,
-                            .minContributors = static_cast<std::uint32_t>(param.seedingVertexerMinContributors),
-                            .significance = param.seedingVertexerSignificance,
-                            .maxChi2RZ = param.seedingVertexerMaxChi2RZ,
-                            .dcaNSigma = param.windowNSigma,
-                          },
-                          threads);
+      vertexStudy.emplace(frame, truth->rows, truth->particles, 0U, comparison, param, threads);
       vertexStudy->setBeamLine(input.beamLine.x, input.beamLine.y);
       if (!options.vertexPrior.empty()) {
         vertexStudy->setPriorVertices(options.vertexPrior);
