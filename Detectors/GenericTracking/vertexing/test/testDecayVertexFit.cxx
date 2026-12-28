@@ -209,6 +209,61 @@ double constraintResidual(const DecayConstraints& constraints, const DecayVertex
   return largest;
 }
 
+/// A sample of fits against their true vertices: the pulls of every vertex's
+/// coordinates and the chi2.
+struct VertexPulls {
+  std::vector<Vec3D> truth;
+  std::vector<std::vector<double>> pulls = std::vector<std::vector<double>>(3U * truth.size());
+  double chi2 = 0.;
+  std::int32_t fitted = 0;
+  std::int32_t ndf = 0;
+
+  /// Takes \a fit if it converged; whether it did.
+  bool add(const DecayVertexFitResult& fit) { return add(fit, fit.vertices); }
+  bool add(const PrimaryVertexFitResult& fit) { return add(fit, std::span{&fit.vertex, 1}); }
+
+  template <typename Fit>
+  bool add(const Fit& fit, std::span<const Vec3D> vertices)
+  {
+    if (fit.status != VertexFitStatus::kOk) {
+      return false;
+    }
+    ++fitted;
+    ndf = fit.ndf;
+    chi2 += fit.chi2;
+    for (std::uint32_t k = 0; k < pulls.size(); ++k) {
+      pulls[k].push_back((vertices[k / 3][k % 3] - truth[k / 3][k % 3]) / std::sqrt(fit.covariance[covIndex(k, k)]));
+    }
+    return true;
+  }
+
+  /// At least \a minFitted fits, their pulls unit (`checkUnitPulls`), each
+  /// width to its known excess in \a widthGaps, none if empty.
+  void checkPulls(const std::string& name, std::int32_t minFitted, std::span<const double> widthGaps = {}) const
+  {
+    BOOST_TEST_MESSAGE(name << ": fitted " << fitted << ", chi2 mean " << chi2 / fitted << " at ndf " << ndf << ", per ndf " << chi2 / fitted / ndf << " +- " << chi2PerNdfError(ndf, fitted));
+    BOOST_TEST_CONTEXT(name)
+    {
+      BOOST_TEST(fitted >= minFitted);
+      for (std::uint32_t k = 0; k < pulls.size(); ++k) {
+        const auto [mean, width] = momentsOf(pulls[k]);
+        BOOST_TEST_MESSAGE("  vertex " << k / 3 << " coordinate " << k % 3 << ": pull mean " << mean << ", width " << width);
+        checkUnitPulls(pulls[k], widthGaps.empty() ? 0. : widthGaps[k]);
+      }
+    }
+  }
+
+  /// `checkPulls`, and the chi2's mean at its ndf.
+  void check(const std::string& name, std::int32_t minFitted, std::span<const double> widthGaps = {}) const
+  {
+    checkPulls(name, minFitted, widthGaps);
+    BOOST_TEST_CONTEXT(name)
+    {
+      BOOST_TEST(std::abs((chi2 / fitted / ndf) - 1.) < 5. * chi2PerNdfError(ndf, fitted));
+    }
+  }
+};
+
 } // namespace
 
 /// Every constraint set: the constraints hold, the vertex pulls
@@ -230,37 +285,18 @@ BOOST_AUTO_TEST_CASE(ConstrainedFitsHoldTheirConstraints)
   for (const std::int32_t set : {1, 2, 3}) {
     const DecayConstraints constraints{.mass = (set & 1) != 0, .massGeV = kMass, .production = (set & 2) != 0, .point = kPoint, .compositeMasses = {}, .resonances = {}, .collinearPairs = {}};
     const std::uint32_t equations = constraints.mass ? 1U : 0U; // the point is a term of the chi2, not an equation
-    {
-      std::array<std::vector<double>, 3> pulls{};
-      double chi2 = 0.;
-      double worst = 0.;
-      std::int32_t fitted = 0;
-      std::int32_t ndf = 0;
-      for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-        auto states = smeared(exactStates, random, gauss);
-        const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, constraints);
-        if (fit.status != VertexFitStatus::kOk) {
-          continue;
-        }
-        ++fitted;
-        ndf = fit.ndf;
-        for (std::uint32_t k = 0; k < 3; ++k) {
-          const double pull = (fit.vertex[k] - kDecay[k]) / std::sqrt(fit.covarianceAt(k, k));
-          pulls[k].push_back(pull);
-        }
-        chi2 += fit.chi2;
+    VertexPulls pulls{.truth = {kDecay}};
+    double worst = 0.;
+    for (std::int32_t trial = 0; trial < kTrials; ++trial) {
+      const auto states = smeared(exactStates, random, gauss);
+      const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, constraints);
+      if (pulls.add(fit)) {
         worst = std::max(worst, constraintResidual(constraints, fit, equations));
       }
-      BOOST_TEST_MESSAGE("constraints " << set << " states" << ": fitted " << fitted << ", chi2 mean " << chi2 / fitted << " at ndf " << ndf << ", largest constraint residual " << worst);
-      BOOST_TEST(fitted >= kTrials - 5);
-      BOOST_TEST(worst < 1e-5); // a tenth of a micron, 1e-5 GeV^2: float rounding, far below any resolution
-      BOOST_TEST(std::abs((chi2 / fitted / ndf) - 1.) < 5. * chi2PerNdfError(ndf, fitted));
-      for (std::size_t k = 0; k < 3; ++k) {
-        const auto [mean, width] = momentsOf(pulls[k]);
-        BOOST_TEST_MESSAGE("  vertex " << k << ": pull mean " << mean << ", width " << width);
-        checkUnitPulls(pulls[k]);
-      }
     }
+    pulls.check("constraints " + std::to_string(set), kTrials - 5);
+    BOOST_TEST_MESSAGE("  largest constraint residual " << worst);
+    BOOST_TEST(worst < 1e-5); // a tenth of a micron, 1e-5 GeV^2: float rounding, far below any resolution
   }
 }
 
@@ -332,25 +368,19 @@ BOOST_AUTO_TEST_CASE(ACollinearPairIsHeldParallel)
   // Along the common direction at the vertex: the vertex's pull along it is
   // the one the constraint fixes.
   const auto along = vectorOf(pair[0]);
-  std::array<std::vector<double>, 4> pulls{};
-  double chi2 = 0.;
+  VertexPulls pulls{.truth = {kVertex}};
+  std::vector<double> alongPulls;
   double worst = 0.;
-  std::int32_t fitted = 0;
   std::int32_t definite = 0;
   for (std::int32_t trial = 0; trial < kTrials; ++trial) {
     const auto states = smeared(exact, random, gauss);
     const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, constraints);
-    if (fit.status != VertexFitStatus::kOk) {
+    if (!pulls.add(fit)) {
       continue;
     }
-    ++fitted;
     BOOST_TEST(fit.ndf == 3);
     definite += heldRank(fit) ? 1 : 0;
     worst = std::max(worst, constraintResidual(constraints, fit, 2U));
-    chi2 += fit.chi2;
-    for (std::uint32_t k = 0; k < 3; ++k) {
-      pulls[k].push_back((fit.vertex[k] - kVertex[k]) / std::sqrt(fit.covarianceAt(k, k)));
-    }
     double offset = 0.;
     double variance = 0.;
     for (std::uint32_t a = 0; a < 3; ++a) {
@@ -359,18 +389,14 @@ BOOST_AUTO_TEST_CASE(ACollinearPairIsHeldParallel)
         variance += along[a] * fit.covarianceAt(a, b) * along[b];
       }
     }
-    pulls[3].push_back(offset / std::sqrt(variance));
+    alongPulls.push_back(offset / std::sqrt(variance));
   }
-  BOOST_TEST_MESSAGE("collinear pair: fitted " << fitted << ", of rank 7 " << definite << ", chi2 mean " << chi2 / fitted << " at ndf 3, largest constraint residual " << worst);
-  BOOST_TEST(fitted >= kTrials - 5);
-  BOOST_TEST(definite == fitted);
+  pulls.check("collinear pair", kTrials - 5);
+  const auto [mean, width] = momentsOf(alongPulls);
+  BOOST_TEST_MESSAGE("  along the flight: pull mean " << mean << ", width " << width << "; of rank 7 " << definite << ", largest constraint residual " << worst);
+  checkUnitPulls(alongPulls);
+  BOOST_TEST(definite == pulls.fitted);
   BOOST_TEST(worst < 1e-6); // radians: far below any direction's resolution
-  BOOST_TEST(std::abs((chi2 / fitted / 3.) - 1.) < 5. * chi2PerNdfError(3., fitted));
-  for (std::size_t k = 0; k < pulls.size(); ++k) {
-    const auto [mean, width] = momentsOf(pulls[k]);
-    BOOST_TEST_MESSAGE("  " << (k < 3 ? "vertex " : "along the flight ") << (k < 3 ? std::to_string(k) : "") << ": pull mean " << mean << ", width " << width);
-    checkUnitPulls(pulls[k]);
-  }
 }
 
 /// A cascade: a Xi- at kVertex into a Lambda and a pi-, the Lambda 2 cm on
@@ -396,7 +422,7 @@ BOOST_AUTO_TEST_CASE(ACascadeFitsAsOneTree)
   const Vec3D second{kVertex[0] + (2. * lambda[0] / norm), kVertex[1] + (2. * lambda[1] / norm), kVertex[2] + (2. * lambda[2] / norm)};
   const DecayTopology topology{.vertexOf = {1, 1, 0}, .parent = {-1, 0}, .massGeV = {}};
   const std::vector<DecayDaughter> exactStates{daughterOf(proton, prop, second), daughterOf(pion, prop, second), daughterOf(bachelor, prop, kVertex)};
-  const std::array<Vec3D, 2> truth{kVertex, second};
+  const std::vector<Vec3D> truth{kVertex, second};
 
   const auto exact = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{exactStates}, UniformMaterial{}, {}, topology);
   BOOST_REQUIRE(exact.status == VertexFitStatus::kOk);
@@ -409,34 +435,12 @@ BOOST_AUTO_TEST_CASE(ACascadeFitsAsOneTree)
   boost::random::mt19937 random{9090U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 1000;
-  {
-    std::array<std::vector<double>, 6> pulls{};
-    double chi2 = 0.;
-    std::int32_t fitted = 0;
-    std::int32_t ndf = 0;
-    for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-      auto states = smeared(exactStates, random, gauss);
-      const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, {}, topology);
-      if (fit.status != VertexFitStatus::kOk) {
-        continue;
-      }
-      ++fitted;
-      ndf = fit.ndf;
-      for (std::uint32_t k = 0; k < 6; ++k) {
-        const double pull = (fit.vertices[k / 3][k % 3] - truth[k / 3][k % 3]) / std::sqrt(fit.covarianceAt(k, k));
-        pulls[k].push_back(pull);
-      }
-      chi2 += fit.chi2;
-    }
-    BOOST_TEST_MESSAGE("cascade" << " states" << ": fitted " << fitted << ", chi2 mean " << chi2 / fitted << " at ndf " << ndf);
-    BOOST_TEST(fitted >= kTrials - 5);
-    BOOST_TEST(std::abs((chi2 / fitted / ndf) - 1.) < 5. * chi2PerNdfError(ndf, fitted));
-    for (std::size_t k = 0; k < 6; ++k) {
-      const auto [mean, width] = momentsOf(pulls[k]);
-      BOOST_TEST_MESSAGE("  vertex " << k / 3 << " coordinate " << k % 3 << ": pull mean " << mean << ", width " << width);
-      checkUnitPulls(pulls[k]);
-    }
+  VertexPulls untracked{.truth = truth};
+  for (std::int32_t trial = 0; trial < kTrials; ++trial) {
+    const auto states = smeared(exactStates, random, gauss);
+    untracked.add(fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, {}, topology));
   }
+  untracked.check("cascade", kTrials - 5);
   // Tracked: the Xi's crossings of planes 1, 2, ... cm before its decay
   // vertex (the outermost first), one, two or four of them, with and without
   // its production point 6 cm before.
@@ -483,38 +487,18 @@ BOOST_AUTO_TEST_CASE(ACascadeFitsAsOneTree)
     }
     for (const bool withPoint : {false, true}) {
       const DecayConstraints set{.production = withPoint, .point = {madeAt[0], madeAt[1], madeAt[2]}, .compositeMasses = {}, .resonances = {}, .collinearPairs = {}};
-      std::array<std::vector<double>, 6> tpulls{};
-      double tchi2 = 0.;
-      std::int32_t tfitted = 0;
-      std::int32_t tndf = 0;
+      VertexPulls pulls{.truth = truth};
       for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-        auto states = smeared(exactStates, random, gauss);
+        const auto states = smeared(exactStates, random, gauss);
         auto positions = exactPositions;
         for (auto& position : positions) {
           position[0] += gauss(random) * 5e-4;
           position[1] += gauss(random) * 5e-4;
         }
         const DecayMother mother{.planes = planes, .positions = positions, .covariance = covariance, .propagator = xiProp};
-        const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, set, topology, std::span<const DecayMother>{&mother, 1});
-        if (fit.status != VertexFitStatus::kOk) {
-          continue;
-        }
-        ++tfitted;
-        tndf = fit.ndf;
-        for (std::uint32_t k = 0; k < 6; ++k) {
-          const double pull = (fit.vertices[k / 3][k % 3] - truth[k / 3][k % 3]) / std::sqrt(fit.covarianceAt(k, k));
-          tpulls[k].push_back(pull);
-        }
-        tchi2 += fit.chi2;
+        pulls.add(fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, set, topology, std::span<const DecayMother>{&mother, 1}));
       }
-      BOOST_TEST_MESSAGE("cascade tracked, " << rowCount << " rows" << (withPoint ? ", from its point" : "") << ": fitted " << tfitted << ", chi2 mean " << tchi2 / tfitted << " at ndf " << tndf);
-      BOOST_TEST(tfitted >= kTrials - 5);
-      BOOST_TEST(std::abs((tchi2 / tfitted / tndf) - 1.) < 0.1);
-      for (std::size_t k = 0; k < 6; ++k) {
-        const auto [mean, width] = momentsOf(tpulls[k]);
-        BOOST_TEST_MESSAGE("  vertex " << k / 3 << " coordinate " << k % 3 << ": pull mean " << mean << ", width " << width);
-        checkUnitPulls(tpulls[k]);
-      }
+      pulls.check("cascade tracked, " + std::to_string(rowCount) + " rows" + (withPoint ? ", from its point" : ""), kTrials - 5);
     }
   }
   // Through material behind its decay vertex, none ahead of it: the Xi
@@ -652,7 +636,7 @@ BOOST_AUTO_TEST_CASE(AChargedCompositeLinksOnItsHelix)
   const Truth piPlusB{.phi = 0.7, .theta = 1.1, .qOverP = 1. / 0.4};
   const DecayTopology topology{.vertexOf = {0, 0, 1, 2, 2}, .parent = {-1, 0, 1}, .massGeV = {}};
   const std::vector<DecayDaughter> exactStates{daughterOf(piPlusA, prop, kVertex), daughterOf(piPlusB, prop, kVertex), daughterOf(bachelor, prop, second), daughterOf(proton, prop, third), daughterOf(lambdaPion, prop, third)};
-  const std::array<Vec3D, 3> truth{kVertex, second, third};
+  const std::vector<Vec3D> truth{kVertex, second, third};
 
   const auto exact = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{exactStates}, UniformMaterial{}, {}, topology);
   BOOST_REQUIRE(exact.status == VertexFitStatus::kOk);
@@ -664,33 +648,14 @@ BOOST_AUTO_TEST_CASE(AChargedCompositeLinksOnItsHelix)
   boost::random::mt19937 random{1234U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 1000;
-  std::array<std::vector<double>, 9> pulls{};
-  double chi2 = 0.;
-  std::int32_t fitted = 0;
-  std::int32_t ndf = 0;
+  VertexPulls pulls{.truth = truth};
   for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-    auto states = smeared(exactStates, random, gauss);
-    const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, {}, topology);
-    if (fit.status != VertexFitStatus::kOk) {
-      continue;
-    }
-    ++fitted;
-    ndf = fit.ndf;
-    for (std::uint32_t k = 0; k < 9; ++k) {
-      const double pull = (fit.vertices[k / 3][k % 3] - truth[k / 3][k % 3]) / std::sqrt(fit.covarianceAt(k, k));
-      pulls[k].push_back(pull);
-    }
-    chi2 += fit.chi2;
+    const auto states = smeared(exactStates, random, gauss);
+    pulls.add(fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, {}, topology));
   }
-  BOOST_TEST_MESSAGE("charged composite: fitted " << fitted << ", chi2 mean " << chi2 / fitted << " at ndf " << ndf);
-  BOOST_TEST(fitted >= kTrials - 5);
-  BOOST_TEST(std::abs((chi2 / fitted / ndf) - 1.) < 5. * chi2PerNdfError(ndf, fitted));
-  for (std::size_t k = 0; k < 9; ++k) {
-    const auto [mean, width] = momentsOf(pulls[k]);
-    BOOST_TEST_MESSAGE("  vertex " << k / 3 << " coordinate " << k % 3 << ": pull mean " << mean << ", width " << width);
-    constexpr double kRootWidthGap = 0.06;
-    checkUnitPulls(pulls[k], (k == 0U || k == 2U) ? kRootWidthGap : 0.);
-  }
+  constexpr double kRootWidthGap = 0.06;
+  constexpr std::array<double, 9> kWidthGaps{kRootWidthGap, 0., kRootWidthGap};
+  pulls.check("charged composite", kTrials - 5, kWidthGaps);
 }
 
 /// Electrons whose states are two-component mixtures in q/p, as a GSF gives
@@ -862,12 +827,9 @@ BOOST_AUTO_TEST_CASE(AnUnseenNeutrinoIsFittedFromItsMotherMassAndPoint)
   boost::random::mt19937 random{1357U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 1000;
-  std::array<std::vector<double>, 3> pulls{};
-  double chi2 = 0.;
-  std::int32_t fitted = 0;
-  std::int32_t ndf = 0;
+  VertexPulls pulls{.truth = {kVertex}};
   for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-    auto states = smeared(visible, random, gauss);
+    const auto states = smeared(visible, random, gauss);
     const auto free = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{});
     if (free.status != VertexFitStatus::kOk) {
       continue;
@@ -885,25 +847,11 @@ BOOST_AUTO_TEST_CASE(AnUnseenNeutrinoIsFittedFromItsMotherMassAndPoint)
         nearest = fit;
       }
     }
-    if (!std::isfinite(best)) {
-      continue;
+    if (std::isfinite(best)) {
+      pulls.add(nearest);
     }
-    ++fitted;
-    ndf = nearest.ndf;
-    for (std::uint32_t c = 0; c < 3; ++c) {
-      const double pull = (nearest.vertex[c] - kVertex[c]) / std::sqrt(nearest.covarianceAt(c, c));
-      pulls[c].push_back(pull);
-    }
-    chi2 += nearest.chi2;
   }
-  BOOST_TEST_MESSAGE("unseen neutrino: fitted " << fitted << ", chi2 mean " << chi2 / fitted << " at ndf " << ndf);
-  BOOST_TEST(fitted >= kTrials - 50);
-  BOOST_TEST(std::abs((chi2 / fitted / ndf) - 1.) < 5. * chi2PerNdfError(ndf, fitted));
-  for (std::size_t c = 0; c < 3; ++c) {
-    const auto [mean, width] = momentsOf(pulls[c]);
-    BOOST_TEST_MESSAGE("  vertex " << c << ": pull mean " << mean << ", width " << width);
-    checkUnitPulls(pulls[c]);
-  }
+  pulls.check("unseen neutrino", kTrials - 50);
 }
 
 /// A D+-like K- pi+ pi+ whose K- pi+ pair is a K*0 at its mass: its mass
@@ -950,35 +898,18 @@ BOOST_AUTO_TEST_CASE(AResonanceMassIsSoft)
   boost::random::mt19937 random{97531U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 1000;
-  {
-    const DecayConstraints set{.compositeMasses = {}, .resonances = {Resonance{.daughters = {0, 1}, .massGeV = kKStar, .widthGeV = kWidth}}, .collinearPairs = {}};
-    const auto exact = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{exactStates}, UniformMaterial{}, set);
-    BOOST_REQUIRE(exact.status == VertexFitStatus::kOk);
-    for (std::size_t i = 0; i < 3; ++i) {
-      BOOST_TEST(std::abs(exact.vertex[i] - kVertex[i]) < 1e-4); // float states
-    }
-    std::array<std::vector<double>, 3> pulls{};
-    std::int32_t fitted = 0;
-    for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-      auto states = smeared(exactStates, random, gauss);
-      const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, set);
-      if (fit.status != VertexFitStatus::kOk) {
-        continue;
-      }
-      ++fitted;
-      for (std::uint32_t i = 0; i < 3; ++i) {
-        const double pull = (fit.vertex[i] - kVertex[i]) / std::sqrt(fit.covarianceAt(i, i));
-        pulls[i].push_back(pull);
-      }
-    }
-    BOOST_TEST_MESSAGE("resonance: fitted " << fitted);
-    BOOST_TEST(fitted >= kTrials - 5);
-    for (std::size_t i = 0; i < 3; ++i) {
-      const auto [mean, width] = momentsOf(pulls[i]);
-      BOOST_TEST_MESSAGE("  vertex " << i << ": pull mean " << mean << ", width " << width);
-      checkUnitPulls(pulls[i]);
-    }
+  const DecayConstraints set{.compositeMasses = {}, .resonances = {Resonance{.daughters = {0, 1}, .massGeV = kKStar, .widthGeV = kWidth}}, .collinearPairs = {}};
+  const auto exact = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{exactStates}, UniformMaterial{}, set);
+  BOOST_REQUIRE(exact.status == VertexFitStatus::kOk);
+  for (std::size_t i = 0; i < 3; ++i) {
+    BOOST_TEST(std::abs(exact.vertex[i] - kVertex[i]) < 1e-4); // float states
   }
+  VertexPulls pulls{.truth = {kVertex}};
+  for (std::int32_t trial = 0; trial < kTrials; ++trial) {
+    const auto states = smeared(exactStates, random, gauss);
+    pulls.add(fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, set));
+  }
+  pulls.checkPulls("resonance", kTrials - 5);
 }
 
 /// A hypertriton-like decay into 3He pi-: the 3He's q/p is 2 / p
@@ -1032,32 +963,12 @@ BOOST_AUTO_TEST_CASE(ADoublyChargedDaughterHasItsMomentum)
   boost::random::mt19937 random{8642U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 1000;
-  std::array<std::vector<double>, 3> pulls{};
-  double chi2 = 0.;
-  std::int32_t fitted = 0;
-  std::int32_t ndf = 0;
+  VertexPulls pulls{.truth = {kVertex}};
   for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-    auto states = smeared(exactStates, random, gauss);
-    const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, set);
-    if (fit.status != VertexFitStatus::kOk) {
-      continue;
-    }
-    ++fitted;
-    ndf = fit.ndf;
-    for (std::uint32_t c = 0; c < 3; ++c) {
-      const double pull = (fit.vertex[c] - kVertex[c]) / std::sqrt(fit.covarianceAt(c, c));
-      pulls[c].push_back(pull);
-    }
-    chi2 += fit.chi2;
+    const auto states = smeared(exactStates, random, gauss);
+    pulls.add(fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{states}, UniformMaterial{}, set));
   }
-  BOOST_TEST_MESSAGE("doubly charged under its mass: fitted " << fitted << ", chi2 mean " << chi2 / fitted << " at ndf " << ndf);
-  BOOST_TEST(fitted >= kTrials - 5);
-  BOOST_TEST(std::abs((chi2 / fitted / ndf) - 1.) < 5. * chi2PerNdfError(ndf, fitted));
-  for (std::size_t c = 0; c < 3; ++c) {
-    const auto [mean, width] = momentsOf(pulls[c]);
-    BOOST_TEST_MESSAGE("  vertex " << c << ": pull mean " << mean << ", width " << width);
-    checkUnitPulls(pulls[c]);
-  }
+  pulls.check("doubly charged under its mass", kTrials - 5);
 }
 
 BOOST_AUTO_TEST_CASE(ExactStatesGiveTheTruthBack)
@@ -1069,19 +980,17 @@ BOOST_AUTO_TEST_CASE(ExactStatesGiveTheTruthBack)
   for (const auto& truth : kDaughters) {
     daughters.push_back(daughterOf(truth, prop));
   }
-  {
-    const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{daughters}, UniformMaterial{});
-    BOOST_REQUIRE(fit.status == VertexFitStatus::kOk);
-    for (std::uint32_t k = 0; k < 3; ++k) {
-      BOOST_TEST(std::abs(fit.vertex[k] - kVertex[k]) < 2e-5); // the states are floats
-    }
-    for (std::uint32_t i = 0; i < kDaughters.size(); ++i) {
-      BOOST_TEST(std::abs(fit.momenta[i][0] - kDaughters[i].phi) < 1e-5);
-      BOOST_TEST(std::abs(fit.momenta[i][1] - kDaughters[i].theta) < 1e-5);
-      BOOST_TEST(std::abs((fit.momenta[i][2] / kDaughters[i].qOverP) - 1.) < 1e-5);
-    }
-    BOOST_TEST(fit.ndf == 3);
+  const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{daughters}, UniformMaterial{});
+  BOOST_REQUIRE(fit.status == VertexFitStatus::kOk);
+  for (std::uint32_t k = 0; k < 3; ++k) {
+    BOOST_TEST(std::abs(fit.vertex[k] - kVertex[k]) < 2e-5); // the states are floats
   }
+  for (std::uint32_t i = 0; i < kDaughters.size(); ++i) {
+    BOOST_TEST(std::abs(fit.momenta[i][0] - kDaughters[i].phi) < 1e-5);
+    BOOST_TEST(std::abs(fit.momenta[i][1] - kDaughters[i].theta) < 1e-5);
+    BOOST_TEST(std::abs((fit.momenta[i][2] / kDaughters[i].qOverP) - 1.) < 1e-5);
+  }
+  BOOST_TEST(fit.ndf == 3);
 }
 
 BOOST_AUTO_TEST_CASE(SmearedStatesGiveUnitPulls)
@@ -1096,30 +1005,12 @@ BOOST_AUTO_TEST_CASE(SmearedStatesGiveUnitPulls)
   boost::random::mt19937 random{12345U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 2000;
-  std::array<std::vector<double>, 3> pulls{};
-  double chi2 = 0.;
-  std::int32_t fitted = 0;
+  VertexPulls pulls{.truth = {kVertex}};
   for (std::int32_t trial = 0; trial < kTrials; ++trial) {
-    auto daughters = smeared(exact, random, gauss);
-    const auto fit = fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{daughters}, UniformMaterial{});
-    if (fit.status != VertexFitStatus::kOk) {
-      continue;
-    }
-    ++fitted;
-    for (std::uint32_t k = 0; k < 3; ++k) {
-      const double pull = (fit.vertex[k] - kVertex[k]) / std::sqrt(fit.covarianceAt(k, k));
-      pulls[k].push_back(pull);
-    }
-    chi2 += fit.chi2;
+    const auto daughters = smeared(exact, random, gauss);
+    pulls.add(fitDecayVertex<TRKFT3, DecayFitVariant::kFull>(std::span<const DecayDaughter>{daughters}, UniformMaterial{}));
   }
-  BOOST_TEST(fitted == kTrials);
-  for (std::size_t k = 0; k < 3; ++k) {
-    const auto [mean, width] = momentsOf(pulls[k]);
-    BOOST_TEST_MESSAGE("vertex " << k << ": pull mean " << mean << ", width " << width);
-    checkUnitPulls(pulls[k]);
-  }
-  BOOST_TEST_MESSAGE("chi2 mean " << chi2 / fitted << " at ndf 3");
-  BOOST_TEST(std::abs((chi2 / fitted / 3.) - 1.) < 5. * chi2PerNdfError(3., fitted));
+  pulls.check("three tracks", kTrials);
 }
 
 /// The primary vertex fit's block solve is the decay fit's dense one: on the
@@ -1181,9 +1072,7 @@ BOOST_AUTO_TEST_CASE(APrimaryVertexHasUnitPullsAndDropsATrack)
   boost::random::mt19937 random{4321U};
   boost::random::normal_distribution<double> gauss;
   constexpr std::int32_t kTrials = 2000;
-  std::array<std::vector<double>, 3> pulls{};
-  double chi2 = 0.;
-  std::int32_t fitted = 0;
+  VertexPulls pulls{.truth = {kVertex}};
   double increments = 0.;
   double worstIncrement = 0.;
   for (std::int32_t trial = 0; trial < kTrials; ++trial) {
@@ -1201,14 +1090,9 @@ BOOST_AUTO_TEST_CASE(APrimaryVertexHasUnitPullsAndDropsATrack)
     WorkspaceBuffer storage;
     PrimaryVertexFitResult fit;
     fitter.fit(prior.position, storage.take(fitter.workspace()), fit);
-    if (fit.status != VertexFitStatus::kOk) {
+    if (!pulls.add(fit)) {
       continue;
     }
-    ++fitted;
-    for (std::uint32_t k = 0; k < 3; ++k) {
-      pulls[k].push_back((fit.vertex[k] - kVertex[k]) / std::sqrt(fit.covariance[covIndex(k, k)]));
-    }
-    chi2 += fit.chi2;
     double increment = 0.;
     BOOST_REQUIRE(fitter.chi2Increment(2, increment));
     increments += increment;
@@ -1218,16 +1102,9 @@ BOOST_AUTO_TEST_CASE(APrimaryVertexHasUnitPullsAndDropsATrack)
       worstIncrement = std::max(worstIncrement, std::abs(increment - (fit.chi2 - refit.chi2)));
     }
   }
-  BOOST_TEST(fitted == kTrials);
-  for (std::size_t k = 0; k < 3; ++k) {
-    const auto [mean, width] = momentsOf(pulls[k]);
-    BOOST_TEST_MESSAGE("primary vertex " << k << ": pull mean " << mean << ", width " << width);
-    checkUnitPulls(pulls[k]);
-  }
-  BOOST_TEST_MESSAGE("primary chi2 mean " << chi2 / fitted << " at ndf 6");
-  BOOST_TEST(std::abs((chi2 / fitted / 6.) - 1.) < 5. * chi2PerNdfError(6., fitted));
-  BOOST_TEST_MESSAGE("the dropped track's chi2 increment: mean " << increments / fitted << " at ndf 2, within " << worstIncrement << " of the refits' chi2 difference");
-  BOOST_TEST(std::abs((increments / fitted) - 2.) < 0.15);
+  pulls.check("primary vertex", kTrials);
+  BOOST_TEST_MESSAGE("the dropped track's chi2 increment: mean " << increments / pulls.fitted << " at ndf 2, within " << worstIncrement << " of the refits' chi2 difference");
+  BOOST_TEST(std::abs((increments / pulls.fitted) - 2.) < 0.15);
   BOOST_TEST(worstIncrement < 0.01);
 }
 
