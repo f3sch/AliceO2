@@ -585,6 +585,18 @@ struct Target {
   LayerCrossingPrediction prediction;
 };
 
+/// \a target put into \a targets, the \a count of them from \a first on being
+/// in order: nearest first, at the same distance the lower layer.
+GPUhdi() GPUAlwaysInline() void insertTarget(Target* targets, std::uint32_t first, std::uint32_t& count, const Target& target)
+{
+  std::uint32_t slot = count++;
+  while (slot > first && (target.distance2 < targets[slot - 1U].distance2 || (!(targets[slot - 1U].distance2 < target.distance2) && target.layer < targets[slot - 1U].layer))) {
+    targets[slot] = targets[slot - 1U];
+    --slot;
+  }
+  targets[slot] = target;
+}
+
 /// Where a track's inward follow starts in an iteration with the beam
 /// constraint: \a inner updated with the beam line, \a innermost the track's
 /// innermost row -- the nominal update, or, where the iteration has a kink
@@ -1058,7 +1070,6 @@ class FollowStage : private follow::RateInputs<Rate>
     const auto* indices = forward ? mParameters->allOutLinkIndices : mParameters->allInLinkIndices;
     // The state's part of every link's crossing, once.
     const auto start = layerCrossingStart(mPropagator, mGeometry->planeOf(state), state);
-    const Scalar* here = start.position;
     std::uint32_t nTargets = 0U;
     for (auto at = offsets[current]; at < offsets[current + 1U]; ++at) {
       const auto link = indices[at];
@@ -1067,23 +1078,13 @@ class FollowStage : private follow::RateInputs<Rate>
       if (prediction.status != PropagationStatus::kOk) {
         continue;
       }
-      Scalar point[3]{};
-      follow::crossingPoint(*mParameters, layer, prediction, point);
-      const Scalar dx = point[0] - here[0];
-      const Scalar dy = point[1] - here[1];
-      const Scalar dz = point[2] - here[2];
-      const follow::Target target{.distance2 = (dx * dx) + (dy * dy) + (dz * dz), .layer = layer, .prediction = prediction};
+      const follow::Target target{.distance2 = follow::crossingDistance2(*mParameters, layer, prediction, start.position), .layer = layer, .prediction = prediction};
       // With one link there is nothing to sort; compiling the loop out also
       // spares GCC's -Warray-bounds a subscript it cannot prove unreachable.
       // The link tables are `outLinks<Det>`/`inLinks<Det>`'s (Iteration.h), so
       // a layer's links never outnumber `maxDegree<Det>`, the targets' size.
       if constexpr (follow::maxDegree<Det> > 1U) {
-        std::uint32_t slot = nTargets++;
-        while (slot > 0U && (target.distance2 < targets[slot - 1U].distance2 || (!(targets[slot - 1U].distance2 < target.distance2) && target.layer < targets[slot - 1U].layer))) {
-          targets[slot] = targets[slot - 1U];
-          --slot;
-        }
-        targets[slot] = target;
+        follow::insertTarget(targets, 0U, nTargets, target);
       } else {
         targets[nTargets++] = target;
       }
@@ -1158,12 +1159,7 @@ class FollowStage : private follow::RateInputs<Rate>
           if (listed) {
             continue;
           }
-          std::uint32_t slot = n++;
-          while (slot > t + 1U && more[k].distance2 < list[slot - 1U].distance2) {
-            list[slot] = list[slot - 1U];
-            --slot;
-          }
-          list[slot] = more[k];
+          follow::insertTarget(list, t + 1U, n, more[k]);
         }
       }
     }
@@ -1196,15 +1192,7 @@ class FollowStage : private follow::RateInputs<Rate>
       if (prediction.status != PropagationStatus::kOk) {
         continue;
       }
-      Scalar point[3]{};
-      follow::crossingPoint(*mParameters, layer, prediction, point);
-      const Scalar d2 = ((point[0] - here[0]) * (point[0] - here[0])) + ((point[1] - here[1]) * (point[1] - here[1])) + ((point[2] - here[2]) * (point[2] - here[2]));
-      std::uint32_t slot = nTargets++;
-      while (slot > 0U && d2 < targets[slot - 1U].distance2) {
-        targets[slot] = targets[slot - 1U];
-        --slot;
-      }
-      targets[slot] = {.distance2 = d2, .layer = layer, .prediction = prediction};
+      follow::insertTarget(targets, 0U, nTargets, {.distance2 = follow::crossingDistance2(*mParameters, layer, prediction, here), .layer = layer, .prediction = prediction});
     }
     if (nTargets == 0U) {
       return false;

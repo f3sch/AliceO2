@@ -513,6 +513,19 @@ GPUhdi() GPUAlwaysInline() void crossingPoint(const IterationParameters<Det>& pa
   point[2] = barrel ? prediction.second : position;
 }
 
+/// The distance [cm], squared, from \a here to the nominal crossing
+/// \a prediction of \a layer (`crossingPoint`).
+template <DetectorLayout Det>
+[[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar crossingDistance2(const IterationParameters<Det>& parameters, LayerID layer, const LayerCrossingPrediction& prediction, const Scalar* here)
+{
+  Scalar point[3]{};
+  crossingPoint(parameters, layer, prediction, point);
+  const Scalar dx = point[0] - here[0];
+  const Scalar dy = point[1] - here[1];
+  const Scalar dz = point[2] - here[2];
+  return (dx * dx) + (dy * dy) + (dz * dz);
+}
+
 /// The centre of a step's window on \a layer, in the rows' coordinates: the
 /// nominal crossing \a prediction, which is the detector frame's, as its
 /// point's azimuth and second coordinate about the beam line, as the

@@ -207,9 +207,7 @@ struct Choose {
       if (best.row == kNoIndex) {
         continue;
       }
-      Scalar point[3]{};
-      follow::crossingPoint(parameters, layer, prediction, point);
-      best.distance2 = ((point[0] - here[0]) * (point[0] - here[0])) + ((point[1] - here[1]) * (point[1] - here[1])) + ((point[2] - here[2]) * (point[2] - here[2]));
+      best.distance2 = follow::crossingDistance2(parameters, layer, prediction, here);
       mine[slot] = best;
     }
   }
