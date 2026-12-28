@@ -758,13 +758,7 @@ void reportLostPairs(const Frame& frame, const IterationParameters<Det>& paramet
       for (const auto& spatial : lostSpatial) {
         rowsOf[truePairs[spatial.pair].particle];
       }
-      for (Frame::Index row = 0U; row < frame.size() && row < rows.size(); ++row) {
-        for (std::uint8_t i = 0; i < rows[row].count; ++i) {
-          if (const auto found = rowsOf.find(rows[row].particles[i]); found != rowsOf.end()) {
-            found->second.push_back(row);
-          }
-        }
-      }
+      fillRowsOf(rows, rowsOf);
       std::unordered_map<std::uint64_t, std::vector<TrueCrossingReport>> reportsOf;
       for (auto& [id, particleRows] : rowsOf) {
         reportsOf[id] = trueAnatomy(frame, *scattering, bzKiloGauss, crossings(id, particleRows), material);
@@ -1752,15 +1746,7 @@ void reportFakeAnatomy(const Frame& frame, const RecoSettings& param, std::span<
       ownRows.try_emplace(id);
     }
   }
-  for (Frame::Index row = 0U; row < frame.size(); ++row) {
-    const auto& truth = rows[row];
-    for (std::uint8_t p = 0; p < truth.count; ++p) {
-      const auto found = ownRows.find(truth.particles[p]);
-      if (found != ownRows.end()) {
-        found->second.push_back(row);
-      }
-    }
-  }
+  fillRowsOf(rows, ownRows);
 
   // The fakes with one wrong cluster, and the alternative with the label's own.
   struct ClassTally {
@@ -1981,13 +1967,7 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
       rowsOf[id];
     }
   }
-  for (Frame::Index row = 0U; row < frame.size(); ++row) {
-    for (std::uint8_t i = 0; i < truthRows[row].count; ++i) {
-      if (const auto found = rowsOf.find(truthRows[row].particles[i]); found != rowsOf.end()) {
-        found->second.push_back(row);
-      }
-    }
-  }
+  fillRowsOf(truthRows, rowsOf);
   // Every lacking cluster free: `kWhyFree` + the FunnelStage the chain was lost at.
   enum Why : std::uint8_t { kWhyBelowFloor,
                             kWhyTaken,

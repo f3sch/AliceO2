@@ -584,6 +584,17 @@ std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> rowsOfParticles(st
   return rowsOf;
 }
 
+void fillRowsOf(std::span<const TruthRow> rows, std::unordered_map<std::uint64_t, std::vector<std::uint32_t>>& rowsOf)
+{
+  for (std::uint32_t row = 0; row < rows.size(); ++row) {
+    for (std::uint8_t i = 0; i < rows[row].count; ++i) {
+      if (const auto found = rowsOf.find(rows[row].particles[i]); found != rowsOf.end()) {
+        found->second.push_back(row);
+      }
+    }
+  }
+}
+
 ParticleLayers chainLayers(std::span<const TruthRow> rows, std::span<const std::uint32_t> own, const ComparisonSettings& settings)
 {
   std::array<std::uint32_t, std::numeric_limits<std::uint64_t>::digits> depth{};
