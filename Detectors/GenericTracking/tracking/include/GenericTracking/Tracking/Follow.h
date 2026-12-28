@@ -249,13 +249,26 @@ struct StepContext<Det, true> : StepContext<Det, false> {
   return determinant > 0.F && density > 0.F && chi2 + logOf(determinant) - (2.F * logSize) > -2.F * logOf(kTwoPi<Scalar> * density);
 }
 
+/// `logSizeRatioAlong` for \a row on \a layer along the direction (\a phi,
+/// \a theta), with \a frame's shares; 0 without them.
+template <DetectorLayout Det>
+[[nodiscard]] GPUhdi() GPUAlwaysInline() Scalar logSizeRatioOf(const TimeFrame<Det>& frame, const TrackingGeometry<Det>& geometry, std::uint32_t row, LayerID layer, Scalar phi, Scalar theta)
+{
+  if (frame.shapes() == nullptr) {
+    return 0.F;
+  }
+  Scalar direction[3]{};
+  unitDirectionOf(phi, theta, direction);
+  return logSizeRatioAlong<Det>(*frame.shapes(), geometry, frame.measurements(), row, layer, direction);
+}
+
 /// Whether \a row, passing a step's gate with \a chi2 and the innovation
 /// covariance's determinant \a determinant [cm^4] into the updated direction
 /// (\a phi, \a theta), is less likely the track's than a chance row of
 /// \a layer, whose rows in the step's time window have the density \a rho
 /// [1/cm2] (`layerDensity`): its Gaussian density
 /// g = exp(-chi2 / 2) / (2 pi sqrt(det)) times its size ratio r along the
-/// direction (`logSizeRatioAlong`, the frame's shares; 1 without them) below
+/// direction (`logSizeRatioOf`) below
 /// rho (`gaussianBelow`). A determinant that is not positive, or an empty
 /// layer, decides nothing.
 template <DetectorLayout Det>
@@ -264,13 +277,7 @@ template <DetectorLayout Det>
   if (!(determinant > 0.F) || !(rho > 0.F)) {
     return false;
   }
-  Scalar size = 0.F;
-  if (frame.shapes() != nullptr) {
-    Scalar dir[3]{};
-    unitDirectionOf(phi, theta, dir);
-    size = logSizeRatioAlong<Det>(*frame.shapes(), geometry, frame.measurements(), row, layer, dir);
-  }
-  return gaussianBelow(chi2, determinant, size, rho);
+  return gaussianBelow(chi2, determinant, logSizeRatioOf(frame, geometry, row, layer, phi, theta), rho);
 }
 
 /// What the rows' rate adds to a stage of its variant: with \a Rate the

@@ -110,7 +110,7 @@ struct SideEvidence {
   float passing = 0.F; ///< the free rows passing it, the cluster among them
   float chi2 = 0.F;
   float determinant = 0.F; ///< of the innovation covariance [cm^4]
-  float logSize = 0.F;     ///< `logSizeRatioAlong`
+  float logSize = 0.F;     ///< `follow::logSizeRatioOf`
   float density = 0.F;     ///< the layer's rows in the track's time box [1/cm^2]
 };
 
@@ -228,10 +228,8 @@ GPUhdi() void readSides(const Judging<Det>& in, const JudgedRows<Det>& track, co
     if (seen.window) {
       into.density = follow::layerDensity(in.occupancy, layer, seen.box);
     }
-    if (seen.found && in.frame->shapes() != nullptr) {
-      Scalar along[3]{};
-      unitDirectionOf(seen.phi, seen.theta, along);
-      into.logSize = logSizeRatioAlong<Det>(*in.frame->shapes(), *in.geometry, measurements, row, layer, along);
+    if (seen.found) {
+      into.logSize = follow::logSizeRatioOf(*in.frame, *in.geometry, row, layer, seen.phi, seen.theta);
     }
   }
 }
