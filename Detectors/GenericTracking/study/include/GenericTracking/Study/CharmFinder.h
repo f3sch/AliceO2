@@ -45,8 +45,8 @@
 namespace o2::gtrk::study
 {
 
-/// The charm hypotheses, in this order after the finder's others
-/// (`charmIndex`): D0 -> K- pi+ and D0bar -> K+ pi- (slots pi+ K-, K+ pi-);
+/// The charm hypotheses, in this order after the finder's others: D0 -> K- pi+
+/// and D0bar -> K+ pi- (slots pi+ K-, K+ pi-);
 /// D+ -> pi+ pi+ K-, Ds+ -> K+ pi+ K-, Lambda_c+ -> p pi+ K-, each then its
 /// conjugate: two slots of the first charge, then one of the other.
 inline constexpr std::array<std::int32_t, 8> kCharmMothers{421, -421, 411, -411, 431, -431, 4122, -4122};
