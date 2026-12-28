@@ -256,20 +256,7 @@ BOOST_AUTO_TEST_CASE(MftPullsWithoutMaterialAreUnit)
     BOOST_TEST_MESSAGE("GTRK_ALICE_GEOMETRY not set: the MFT's chains are not fitted");
     return;
   }
-  for (const auto& p : scans->clean) {
-    BOOST_TEST_CONTEXT("pT " << p.ptGeV << " eta " << p.eta)
-    {
-      BOOST_TEST(p.failed == 0);
-      for (std::size_t i = 0; i < kNames.size(); ++i) {
-        const auto& w = p.width[i];
-        BOOST_TEST_CONTEXT(kNames[i] << " plain " << w.plain << " +- " << w.plainError << " robust " << w.robust << " +- " << w.robustError)
-        {
-          BOOST_TEST(std::abs(w.plain - 1.) < 5. * w.plainError);
-          BOOST_TEST(std::abs(w.robust - 1.) < 5. * w.robustError);
-        }
-      }
-    }
-  }
+  checkUnit(scans->clean, true);
 }
 
 /// The MFT with scattering: the fit takes its scattering at the pass's

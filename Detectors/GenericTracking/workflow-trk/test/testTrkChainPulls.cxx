@@ -392,11 +392,9 @@ constexpr Vec3D kEtas{0., 0.6, 1.1};
 /// (VD to VD at |eta| 3 moves loc1 by 71 cm per radian of theta); the fit
 /// carries it as factors.
 constexpr Vec3D kForwardEtas{2., 2.5, 3.};
-/// The widths of n unit-Gaussian pulls scatter by 1 / sqrt(2 n) (plain) and
-/// about 1.6 times that (robust, the median's): at 2000, 1.6 % and 2.6 %, so
-/// 15 % is beyond 5 sigma of either over the scan's 600 widths.
+/// The widths of 2000 unit-Gaussian pulls scatter by 1.6 % (plain) and 2.6 %
+/// (robust).
 constexpr std::int32_t kTrials = 2000;
-constexpr double kTolerance = 0.15;
 
 struct Scans {
   std::vector<PullPoint> clean;
@@ -442,8 +440,6 @@ const Scans* scans()
   }();
   return result.get();
 }
-
-void checkUnit(std::span<const PullPoint> points) { test::pulls::checkUnit(points, kTolerance); }
 
 } // namespace
 
