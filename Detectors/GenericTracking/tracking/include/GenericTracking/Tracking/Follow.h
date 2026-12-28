@@ -732,7 +732,7 @@ class FollowStage : private follow::RateInputs<Rate>
     }
     const auto capacity = kMaxClusters - count;
     auto box = trackTimeBox(mFrame->measurements(), rows.index, count);
-    const std::uint64_t heldLayers = heldInactive(rows, count);
+    const std::uint64_t heldLayers = Detector<Det>::inactiveLayers == 0U ? 0U : rowLayers(mFrame->measurements(), *mGeometry, rows.index, count);
     // The road's rows next to each end, whose steps into the end rows a kink
     // step there takes (`walk`).
     const auto& measurements = mFrame->measurements();
@@ -1170,26 +1170,9 @@ class FollowStage : private follow::RateInputs<Rate>
     return false;
   }
 
-  /// The inactive layers (\a Det's `inactiveLayers`) \a rows' first \a count
-  /// lie on: a walk's tail adds no row there.
-  [[nodiscard]] GPUhdi() std::uint64_t heldInactive(const ClusterList<kMaxClusters>& rows, std::uint32_t count) const
-  {
-    if constexpr (Detector<Det>::inactiveLayers == 0U) {
-      return 0U;
-    } else {
-      std::uint64_t held = 0U;
-      const auto& measurements = mFrame->measurements();
-      const auto add = [&](std::uint32_t row) { held |= std::uint64_t{1} << mGeometry->surface(measurements.surface[row]).layer; };
-      for (std::uint32_t i = 0; i < count; ++i) {
-        add(rows.index[i]);
-      }
-      return held & Detector<Det>::inactiveLayers;
-    }
-  }
-
   /// The inactive layers' tail of \a branch's walk (\a Det's
   /// `inactiveLayers`, those of the follow's layers): the inactive layers neither it nor the track
-  /// (\a heldLayers, `heldInactive`) holds a row on and its state crosses
+  /// (\a heldLayers, `rowLayers`) holds a row on and its state crosses
   /// ahead, nearest first, searched as a nominal step is (`nominal`), the
   /// holes not counted. Whether it found a row, into \a child.
   template <typename Observer, typename Group>

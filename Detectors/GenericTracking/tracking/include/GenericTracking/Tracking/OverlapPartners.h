@@ -334,11 +334,7 @@ struct ProposePartners {
       return false;
     };
     // A track with no row on a layer whose sensors overlap has no partner.
-    bool anyLayer = false;
-    for (std::uint8_t k = 0; k < count; ++k) {
-      anyLayer = anyLayer || ((overlapLayers<Det> >> geometry->surface(columns.surface[rows.index[k]]).layer) & 1U) != 0U;
-    }
-    if (!anyLayer) {
+    if ((rowLayers(columns, *geometry, rows.index, count) & overlapLayers<Det>) == 0U) {
       return;
     }
     overlap::RowStates<kChainLayers> states;
