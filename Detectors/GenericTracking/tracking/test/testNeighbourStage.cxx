@@ -255,7 +255,7 @@ struct NeighbourRun {
   [[nodiscard]] NeighbourStage<Det> stage() const { return {parameters, *frame, *tracklets, *triplets, ending, bounds}; }
 
   const Frame* frame;
-  IterationParameters<Det> parameters = iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, noMaterial<Det>());
+  IterationParameters<Det> parameters = defaultParameters();
   Controller tracker{iterationSettings(), Fixture::kBeamConstraint, noMaterial<Det>(), std::make_shared<BoundedMemoryResource>(), 2U, 2};
   const TrackletOutput* tracklets = nullptr;
   const Triplets* triplets = nullptr;

@@ -234,6 +234,13 @@ struct FixtureOf : test::FrameFixture<Toy> {
 
 using Fixture = FixtureOf<Det>;
 
+/// The parameters of `iterationSettings` with the fixture's beam constraint,
+/// without material.
+inline IterationParameters<Det> defaultParameters()
+{
+  return iterationParameters<Det>(iterationSettings(), Fixture::kBeamConstraint, noMaterial<Det>());
+}
+
 /// The triplet whose measurements are the rows \a a, \a b, \a c.
 inline std::uint32_t findTriplet(const TrackletOutput& tracklets, const Triplets& triplets, std::uint32_t a, std::uint32_t b, std::uint32_t c)
 {

@@ -22,6 +22,7 @@
 
 #include "DeviceTestFixture.h"
 #include "DeviceTestKernels.h"
+#include "SerialReferences.h"
 #include "StageOutputComparison.h"
 
 #include <boost/random/mersenne_twister.hpp>
