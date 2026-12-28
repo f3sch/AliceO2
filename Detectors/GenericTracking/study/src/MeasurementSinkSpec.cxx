@@ -51,6 +51,7 @@
 #include "GenericTracking/Study/SeedingVertexQA.h"
 #include "GenericTracking/Study/StageFunnel.h"
 #include "GenericTracking/Study/StateTruth.h"
+#include "GenericTracking/Study/StudyHelpers.h"
 #include "GenericTracking/Study/TrackComparison.h"
 #include "GenericTracking/Study/TrackPulls.h"
 #include "GenericTracking/Study/TrackingInput.h"
@@ -274,16 +275,6 @@ struct TrueChain {
   return chains;
 }
 
-template <std::size_t N>
-[[nodiscard]] std::size_t binOf(Scalar value, const std::array<Scalar, N>& edges)
-{
-  const auto upper = std::ranges::upper_bound(edges, value);
-  if (upper == edges.begin()) {
-    return 0U;
-  }
-  return std::min<std::size_t>(static_cast<std::size_t>(upper - edges.begin() - 1), N - 2U);
-}
-
 /// One MC-true kept triplet's curvature pull and relative residual, overall
 /// and in its particle's pT bin.
 /// \a relativeResidual NaN: none, the MC curvature being 0 (zero field).
@@ -291,8 +282,8 @@ void addCurvaturePull(TrackletRunSummary& summary, Scalar pt, double pull, doubl
 {
   summary.curvaturePullSum += pull;
   summary.curvaturePullSum2 += pull * pull;
-  summary.curvaturePullSumByPt[binOf(pt, kPtEdges)] += pull;
-  summary.curvaturePullSum2ByPt[binOf(pt, kPtEdges)] += pull * pull;
+  summary.curvaturePullSumByPt[clampedBin(kPtEdges, pt, kPtBins)] += pull;
+  summary.curvaturePullSum2ByPt[clampedBin(kPtEdges, pt, kPtBins)] += pull * pull;
   if (std::isfinite(relativeResidual)) {
     summary.curvatureResidualSum2 += relativeResidual * relativeResidual;
     ++summary.curvatureResiduals;
@@ -454,16 +445,6 @@ std::vector<TrueCrossingReport> trueAnatomy(const Frame& frame, const LinkMateri
 constexpr std::array<double, 6> kKinkEdges{0., 1., 2., 3., 5., 10.};
 constexpr double kHardKink = 5.;
 constexpr double kTailKink = 3.;
-[[nodiscard]] std::size_t kinkBin(double kink)
-{
-  std::size_t bin = 0U;
-  for (std::size_t i = 1; i < kKinkEdges.size(); ++i) {
-    if (kink >= kKinkEdges[i]) {
-      bin = i;
-    }
-  }
-  return bin;
-}
 [[nodiscard]] std::string kinkBinsLine(std::span<const std::uint64_t> counts)
 {
   std::string line;
@@ -659,10 +640,10 @@ void reportLostPairs(const Frame& frame, const IterationParameters<Det>& paramet
         ++notTaken;
         continue;
       }
-      const auto ptBin = binOf(truth.pt, kPtEdges);
+      const auto ptBin = clampedBin(kPtEdges, truth.pt, kPtBins);
       ++pairsByKind[kind];
       ++pairsByPt[ptBin];
-      ++originAll[binOf(truth.originR, kOriginEdges)];
+      ++originAll[clampedBin(kOriginEdges, truth.originR, originAll.size())];
       if (pairKept[pair]) {
         ++keptByPt[ptBin];
         continue;
@@ -673,17 +654,6 @@ void reportLostPairs(const Frame& frame, const IterationParameters<Det>& paramet
       const auto verdict = pairCutLoss(frame, parameters, beamLine, truth.link, sourceIndex, targetIndex);
       const auto reason = verdict.loss == PairLoss::kElsewhere ? lossPastCut(ends, truth.link) : verdict.loss;
       const auto& terms = verdict.terms;
-      const auto pullBin = [&](double pull, auto& histogram) {
-        std::size_t at = 0U;
-        for (std::size_t bin = kPullEdges.size(); bin-- > 0U;) {
-          if (pull >= kPullEdges[bin]) {
-            at = bin;
-            break;
-          }
-        }
-        ++histogram[at];
-        return at;
-      };
       if (reason == PairLoss::kTime) {
         // How many of the source's boxes apart the two start.
         const auto sourceRow = frame.measurement(sourceIndex);
@@ -691,11 +661,13 @@ void reportLostPairs(const Frame& frame, const IterationParameters<Det>& paramet
         const auto ticks = std::lround((static_cast<double>(targetRow.timePS) - static_cast<double>(sourceRow.timePS)) / static_cast<double>(sourceRow.widthPS));
         ++timeTicksByLayer[from][static_cast<std::size_t>(std::clamp<std::int64_t>(ticks, -3, 3) + 3)];
       } else if (reason == PairLoss::kCurvature) {
-        ++originCurvature[binOf(truth.originR, kOriginEdges)];
-        const auto pullAt = pullBin((static_cast<double>(terms.curvature) - static_cast<double>(terms.bound)) / std::sqrt(static_cast<double>(terms.varCurvature)), curvaturePulls);
+        ++originCurvature[clampedBin(kOriginEdges, truth.originR, originCurvature.size())];
+        const auto pullAt = clampedBin(kPullEdges, (static_cast<double>(terms.curvature) - static_cast<double>(terms.bound)) / std::sqrt(static_cast<double>(terms.varCurvature)), kPullEdges.size());
+        ++curvaturePulls[pullAt];
         lostSpatial.push_back({.pair = pair, .pullBin = pullAt, .reason = reason});
       } else if (reason == PairLoss::kLongitudinal) {
-        const auto pullAt = pullBin(std::sqrt(static_cast<double>(terms.collinearity2) / static_cast<double>(terms.varCollinearity)), longitudinalPulls);
+        const auto pullAt = clampedBin(kPullEdges, std::sqrt(static_cast<double>(terms.collinearity2) / static_cast<double>(terms.varCollinearity)), kPullEdges.size());
+        ++longitudinalPulls[pullAt];
         lostSpatial.push_back({.pair = pair, .pullBin = pullAt, .reason = reason});
       }
       ++byKind[kind][static_cast<std::size_t>(reason)];
@@ -898,7 +870,7 @@ class StageTruth
     const auto& truePairs = mTruePairs;
     for (const auto& pair : truePairs) {
       ++summary.truePairs[pair.link];
-      ++summary.truthBreakdown[pair.link][binOf(pair.pt, kPtEdges)][binOf(pair.cotTheta, kCotThetaEdges)];
+      ++summary.truthBreakdown[pair.link][clampedBin(kPtEdges, pair.pt, kPtBins)][clampedBin(kCotThetaEdges, pair.cotTheta, kCotThetaBins)];
     }
     // Every MC-true triplet, as the indices of its two pairs, one particle's,
     // in truePairs.
@@ -982,7 +954,7 @@ class StageTruth
       const auto found = std::ranges::lower_bound(truePairs, key, {}, &TruePair::key);
       if (found != truePairs.end() && found->key == key) {
         ++summary.truePairsKept[link];
-        ++summary.truthBreakdownKept[link][binOf(found->pt, kPtEdges)][binOf(found->cotTheta, kCotThetaEdges)];
+        ++summary.truthBreakdownKept[link][clampedBin(kPtEdges, found->pt, kPtBins)][clampedBin(kCotThetaEdges, found->cotTheta, kCotThetaBins)];
         pairKept[static_cast<std::size_t>(found - truePairs.begin())] = true;
       }
     }
@@ -1013,7 +985,7 @@ class StageTruth
       }
       ++summary.trueTripletsKept;
       summary.trueTripletsKinked += kinkedTriplet ? 1U : 0U;
-      ++summary.trueTripletsKeptByPt[binOf(firstPair->pt, kPtEdges)];
+      ++summary.trueTripletsKeptByPt[clampedBin(kPtEdges, firstPair->pt, kPtBins)];
       const auto trueIndex = trueTripletIndex(static_cast<std::size_t>(firstPair - truePairs.begin()), static_cast<std::size_t>(secondPair - truePairs.begin()));
       if (trueIndex < trueTriplets.size()) {
         trueTripletStates[trueIndex] = {.kept = true, .level = tripletView.level[i]};
@@ -1106,8 +1078,8 @@ class StageTruth
         continue;
       }
       const auto& ab = truePairs[trueTriplets[firstTriplet].first];
-      const auto ptBin = binOf(ab.pt, kPtEdges);
-      const auto cotBin = binOf(ab.cotTheta, kCotThetaEdges);
+      const auto ptBin = clampedBin(kPtEdges, ab.pt, kPtBins);
+      const auto cotBin = clampedBin(kCotThetaEdges, ab.cotTheta, kCotThetaBins);
       ++summary.trueNeighboursTripletsKept;
       ++summary.trueNeighboursTripletsKeptByPt[ptBin];
       ++summary.trueNeighboursTripletsKeptByCot[cotBin];
@@ -1161,7 +1133,7 @@ class StageTruth
     for (const auto& [first, second] : trueTriplets) {
       if (pairKept[first] && pairKept[second]) {
         ++summary.trueTripletsPairsKept;
-        ++summary.trueTripletsPairsKeptByPt[binOf(truePairs[first].pt, kPtEdges)];
+        ++summary.trueTripletsPairsKeptByPt[clampedBin(kPtEdges, truePairs[first].pt, kPtBins)];
       }
     }
     summary.tripletHighWater = tracker.tripletHighWater();
@@ -2002,13 +1974,6 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
   // The same by |z| of the crossing the kink shows at: the material between
   // the barrels depends on z (the services), the layer's band average does not.
   constexpr std::array<double, 4> kZEdges{0., 10., 20., std::numeric_limits<double>::infinity()};
-  const auto zBinOf = [&](double z) {
-    std::size_t zBin = 0U;
-    while (zBin + 2U < kZEdges.size() && std::abs(z) >= kZEdges[zBin + 1U]) {
-      ++zBin;
-    }
-    return zBin;
-  };
   std::array<std::array<std::array<std::uint64_t, kKinkEdges.size()>, kZEdges.size() - 1U>, kLayerSlots> kinkByScattererZ{};
   // Over the LUT's own theta0 along the path, and that path's mean x/X0.
   std::array<std::array<std::uint64_t, kKinkEdges.size()>, kLayerSlots> kinkPathByScatterer{};
@@ -2026,7 +1991,7 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
     const auto& list = goodTracks.at(id);
     const auto best = *std::ranges::max_element(list, {}, [&](std::uint32_t track) { return tracks.rows(track).size(); });
     const auto& particle = particles.at(id);
-    const auto ptBin = binOf(particle.pt, kTrackPtEdges);
+    const auto ptBin = clampedBin(kTrackPtEdges, particle.pt, kTrackPtBins);
     ++allLayerFound;
     ++allLayerByPt[ptBin];
     std::vector<TrueCrossingReport> reports;
@@ -2039,10 +2004,10 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
       for (const auto& report : reports) {
         if (std::isfinite(report.kinkPath)) {
           const auto slot = std::min(report.scatterer, kLayerSlots - 1U);
-          ++kinkPathByScatterer[slot][kinkBin(report.kinkPath)];
+          ++kinkPathByScatterer[slot][clampedBin(kKinkEdges, report.kinkPath, kKinkEdges.size())];
           pathX2X0Sum[slot] += report.pathX2X0;
           ++pathCount[slot];
-          const auto zBin = zBinOf(report.z);
+          const auto zBin = clampedBin(kZEdges, std::abs(report.z), kZEdges.size() - 1U);
           pathNormalSumZ[slot][zBin] += report.pathNormalX2X0;
           ++pathCountZ[slot][zBin];
         }
@@ -2052,8 +2017,8 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
           hardestAt = report.scatterer;
         }
         if (std::isfinite(report.kink)) {
-          ++kinkByScatterer[std::min(report.scatterer, kLayerSlots - 1U)][kinkBin(report.kink)];
-          ++kinkByScattererZ[std::min(report.scatterer, kLayerSlots - 1U)][zBinOf(report.z)][kinkBin(report.kink)];
+          ++kinkByScatterer[std::min(report.scatterer, kLayerSlots - 1U)][clampedBin(kKinkEdges, report.kink, kKinkEdges.size())];
+          ++kinkByScattererZ[std::min(report.scatterer, kLayerSlots - 1U)][clampedBin(kZEdges, std::abs(report.z), kZEdges.size() - 1U)][clampedBin(kKinkEdges, report.kink, kKinkEdges.size())];
         }
         if (report.offsetCM > kOffsetCM) {
           ++offByLayer[std::min(report.layer, kLayerSlots - 1U)];
@@ -2140,7 +2105,7 @@ void reportIncomplete(const Frame& frame, const RecoSettings& param, double bzKi
       if (reports.empty()) {
         ++incompleteNoHits[why];
       } else {
-        ++incompleteKink[why][kinkBin(hardest)];
+        ++incompleteKink[why][clampedBin(kKinkEdges, hardest, kKinkEdges.size())];
         if (hardest >= kHardKink) {
           ++incompleteKinkLayer[why][std::min(hardestAt, kLayerSlots - 1U)];
           incompleteKinkAtBroken[why] += hardestAt == brokenInner ? 1U : 0U;
@@ -2307,7 +2272,7 @@ class OriginZTally
   static constexpr std::array<Scalar, 6> kEdges{0.F, 1.F, 2.F, 3.F, 4.F, std::numeric_limits<Scalar>::infinity()};
   static constexpr std::size_t kBins = kEdges.size() - 1U;
 
-  [[nodiscard]] std::size_t binOfZ(Scalar originZ) const { return binOf(static_cast<Scalar>(std::abs(static_cast<double>(originZ) - mBeamSpot.z) / mBeamSpot.sigmaZ), kEdges); }
+  [[nodiscard]] std::size_t binOfZ(Scalar originZ) const { return clampedBin(kEdges, static_cast<Scalar>(std::abs(static_cast<double>(originZ) - mBeamSpot.z) / mBeamSpot.sigmaZ), kBins); }
 
   VertexConstraint mBeamSpot;
   std::array<std::uint64_t, kBins> mFindable{};
@@ -2565,16 +2530,16 @@ void measureTracks(const Frame& frame, const HaloBounds<Det>& bounds, const Reco
     ++set.findable;
     set.findableAboveFirst += static_cast<double>(particle.pt) >= first.windows.minPtGeV ? 1U : 0U;
     ++set.findableByKind[kind];
-    ++set.findableByPt[binOf(particle.pt, kTrackPtEdges)];
-    ++set.findableByCot[binOf(particle.cotTheta, kCotThetaEdges)];
+    ++set.findableByPt[clampedBin(kTrackPtEdges, particle.pt, kTrackPtBins)];
+    ++set.findableByCot[clampedBin(kCotThetaEdges, particle.cotTheta, kCotThetaBins)];
     ++set.findableByChain[chain];
     set.byOriginZ.addFindable(particle.originZ, hit);
     if (hit) {
       ++set.found;
       ++set.foundByKind[kind];
-      ++set.foundByPt[binOf(particle.pt, kTrackPtEdges)];
+      ++set.foundByPt[clampedBin(kTrackPtEdges, particle.pt, kTrackPtBins)];
       ++foundByIteration[particle.foundBy];
-      ++set.foundByCot[binOf(particle.cotTheta, kCotThetaEdges)];
+      ++set.foundByCot[clampedBin(kCotThetaEdges, particle.cotTheta, kCotThetaBins)];
       ++set.foundByChain[chain];
       set.clones += particle.good - 1U;
       continue;
@@ -3975,13 +3940,6 @@ class MeasurementSinkTask : public Task
     if constexpr (std::same_as<Det, detectors::ITS> || std::same_as<Det, detectors::ITS3>) {
       states = mO2Tracks->innerStates(static_cast<std::int64_t>(mTimeframe));
     }
-    const auto binOf = [](const auto& edges, double value) {
-      std::size_t bin = 0U;
-      while (bin + 2U < edges.size() && value >= edges[bin + 1U]) {
-        ++bin;
-      }
-      return bin;
-    };
     for (std::size_t theirIndex = 0; theirIndex < theirs.size(); ++theirIndex) {
       const auto& track = theirs[theirIndex];
       const auto clusters = static_cast<std::uint32_t>(track.size());
@@ -4015,8 +3973,8 @@ class MeasurementSinkTask : public Task
         }
         const auto q2pt = std::abs(static_cast<double>(state.getParam(4)));
         const auto pt = q2pt > 0. ? 1. / q2pt : std::numeric_limits<double>::infinity();
-        ++fullByPt[binOf(kO2PtEdges, pt)][outcome];
-        ++fullByTgl[binOf(kO2TglEdges, std::abs(static_cast<double>(state.getParam(3))))][outcome];
+        ++fullByPt[clampedBin(kO2PtEdges, pt, fullByPt.size())][outcome];
+        ++fullByTgl[clampedBin(kO2TglEdges, std::abs(static_cast<double>(state.getParam(3))), fullByTgl.size())][outcome];
       }
       if (best >= kSharedToMatch) {
         ++o2Found[n];

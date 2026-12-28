@@ -118,6 +118,14 @@ template <typename Edges, typename T>
   return static_cast<std::uint32_t>(std::ranges::upper_bound(edges, value) - std::ranges::begin(edges));
 }
 
+/// The bin of \a value among \a bins, each starting at its own of the sorted
+/// \a edges: the first for a value below them all, the last for one beyond.
+template <typename Edges, typename T>
+[[nodiscard]] std::uint32_t clampedBin(const Edges& edges, const T& value, std::uint32_t bins)
+{
+  return std::clamp(binIndex(edges, value), 1U, bins) - 1U;
+}
+
 } // namespace o2::gtrk::study
 
 #endif // GTRK_STUDY_STUDYHELPERS_H_
