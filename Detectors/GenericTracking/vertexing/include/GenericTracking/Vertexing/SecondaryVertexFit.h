@@ -305,13 +305,7 @@ template <DecayShape Shape>
   for (std::uint32_t a = 0; a < 6; ++a) {
     out.state[a] = s[a].v;
     for (std::uint32_t b = 0; b <= a; ++b) {
-      double value = 0.;
-      for (std::uint32_t u = 0; u < core; ++u) {
-        for (std::uint32_t v = 0; v < core; ++v) {
-          value += s[a].d[u] * fit.covarianceAt(u, v) * s[b].d[v];
-        }
-      }
-      out.covariance[covIndex(a, b)] = value;
+      out.covariance[covIndex(a, b)] = decay_fit_detail::quadraticForm(s[a].d, s[b].d, core, [&](std::uint32_t u, std::uint32_t v) { return fit.covarianceAt(u, v); });
     }
   }
   return out;

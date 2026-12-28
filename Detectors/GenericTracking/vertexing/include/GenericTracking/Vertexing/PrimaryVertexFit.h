@@ -315,15 +315,11 @@ class PrimaryVertexFitter
     for (std::uint32_t k = 0; k < 3; ++k) {
       r[k] = mPrior.position[k] - p[k];
     }
-    double prior = 0.;
     for (std::uint32_t k = 0; k < 3; ++k) {
       rounding += vertex_fit_detail::roundingOf(mPrior.position[k]) * mPriorWeight[covIndex(k, k)];
-      for (std::uint32_t l = 0; l < 3; ++l) {
-        prior += r[k] * mPriorWeight[covIndex(k, l)] * r[l];
-      }
     }
-    mPriorChi2 = prior;
-    chi2 += prior;
+    mPriorChi2 = quadraticForm(r, r, 3, [this](std::uint32_t k, std::uint32_t l) { return mPriorWeight[covIndex(k, l)]; });
+    chi2 += mPriorChi2;
     if (!normal) {
       return true;
     }

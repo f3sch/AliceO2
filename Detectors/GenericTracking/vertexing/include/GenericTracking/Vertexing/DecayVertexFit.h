@@ -1406,15 +1406,7 @@ class DecayVertexFitter
         // are the helix's crossing less the point's place there.
         const std::uint32_t e = chain.first + chain.count - 2;
         const auto& c = mConstraints.pointCovariance;
-        const auto onto = [&](const Scalar* u, const Scalar* v) {
-          double sum = 0.;
-          for (std::uint32_t k = 0; k < 3; ++k) {
-            for (std::uint32_t l = 0; l < 3; ++l) {
-              sum += static_cast<double>(u[k]) * c[covIndex(k, l)] * static_cast<double>(v[l]);
-            }
-          }
-          return sum;
-        };
+        const auto onto = [&](const Scalar* u, const Scalar* v) { return quadraticForm(u, v, 3, [&](std::uint32_t k, std::uint32_t l) { return c[covIndex(k, l)]; }); };
         covariance[covIndex(e, e)] += onto(chain.endPlane.axis0, chain.endPlane.axis0);
         covariance[covIndex(e + 1, e)] += onto(chain.endPlane.axis1, chain.endPlane.axis0);
         covariance[covIndex(e + 1, e + 1)] += onto(chain.endPlane.axis1, chain.endPlane.axis1);
