@@ -13,6 +13,7 @@
 
 #include "GenericTracking/Tracking/TrackSelectionModel.h"
 
+#include "GenericTracking/Base/ParseNumber.h"
 #include "GenericTracking/Tracking/GPU/DeviceArena.h"
 #include "GenericTracking/Tracking/GPU/DeviceRuntime.h"
 #include "GenericTracking/Tracking/GPU/DeviceTrackSelectionModel.h"
@@ -26,7 +27,6 @@
 #include <algorithm>
 #include <array>
 #include <cfenv>
-#include <charconv>
 #include <cstdint>
 #include <format>
 #include <memory>
@@ -34,7 +34,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -216,12 +215,11 @@ std::shared_ptr<const Models> judgeModels(const ClusterJudgeFiles& files, std::u
       }
       set = own;
       const auto text = model->metadata("cut");
-      float cut = 0.F;
-      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), cut);
-      if (error != std::errc{} || end != text.data() + text.size() || !(cut > 0.F) || !(cut < 1.F)) {
+      const auto cut = parseNumber<float>(text);
+      if (!cut || !(*cut > 0.F) || !(*cut < 1.F)) {
         throw std::runtime_error(std::format(R"(the {} model: the cut "{}" in its file is not between 0 and 1)", name, text));
       }
-      return decltype(Models::clusters){.model = std::move(model), .cut = cut};
+      return decltype(Models::clusters){.model = std::move(model), .cut = *cut};
     } catch (const Ort::Exception& failed) {
       throw std::runtime_error(std::format("the {} model: {}", name, failed.what()));
     }
