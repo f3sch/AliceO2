@@ -34,10 +34,8 @@
 
 #include <boost/test/unit_test.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <iostream>
 
 namespace o2::gtrk
 {

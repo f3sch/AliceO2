@@ -180,9 +180,9 @@ BOOST_AUTO_TEST_CASE(LaneGroupsAgreeWhateverTheOtherGroupsOfTheWarpDo)
 }
 
 // Independent double helix evaluation at each device-reported flight length,
-// over the steps of the CPU precision sweep. No plane
-// inversion is used by the oracle; both charges/fields, straight trajectories,
-// grazing planes, off-centre targets and forward/backward steps are covered.
+// over the steps of the CPU precision sweep. No plane inversion is used by the
+// oracle; both charges/fields, straight trajectories, grazing planes,
+// off-centre targets and forward/backward steps are covered.
 BOOST_AUTO_TEST_CASE(DevicePropagationClosesWithinOneMicron)
 {
   Device device;
