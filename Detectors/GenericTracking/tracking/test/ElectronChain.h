@@ -118,11 +118,7 @@ struct ElectronChain {
   bool generate(Scalar qOverP, const ChainBands& bands, bool radiate, boost::random::mt19937& rng, bool fromVertex = false)
   {
     if (!exactlyEqual(bands.x2X0, held.x2X0) || !exactlyEqual(bands.xRho, held.xRho)) {
-      std::array<double, kLayers> x{};
-      std::array<double, kLayers> rho{};
-      x.fill(bands.x2X0);
-      rho.fill(bands.xRho);
-      tracking->material() = *bandMaterial<Barrel>(x, {}, {.low = -20., .high = 20.}, rho);
+      tracking->material() = *bandMaterial<Barrel>(bands.x2X0, {}, {.low = -20., .high = 20.}, bands.xRho);
       held = bands;
     }
     BoundTrackState start{};

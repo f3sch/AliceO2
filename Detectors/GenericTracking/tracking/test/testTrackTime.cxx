@@ -58,11 +58,7 @@ ElectronChain pionChain(Scalar qOverP, boost::random::mt19937& rng)
 /// material's): \a bands on every layer of \a chain.
 void withBands(ElectronChain& chain, const test::ChainBands& bands)
 {
-  std::array<double, ElectronChain::kLayers> x2X0{};
-  std::array<double, ElectronChain::kLayers> xRho{};
-  x2X0.fill(bands.x2X0);
-  xRho.fill(bands.xRho);
-  chain.tracking->material() = *bandMaterial<ElectronChain::Barrel>(x2X0, {}, {.low = -20., .high = 20.}, xRho);
+  chain.tracking->material() = *bandMaterial<ElectronChain::Barrel>(bands.x2X0, {}, {.low = -20., .high = 20.}, bands.xRho);
 }
 
 Propagator withSpecies(Propagator prop, Species species)

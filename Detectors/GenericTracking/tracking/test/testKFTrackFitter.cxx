@@ -391,12 +391,7 @@ struct BarrelChain {
   void generate(Scalar qOverP, Scalar bandX2X0 = 0.F, boost::random::mt19937* rng = nullptr, Scalar bandXRho = 0.F)
   {
     if (!exactlyEqual(bandX2X0, mBandX2X0) || !exactlyEqual(bandXRho, mBandXRho)) {
-      constexpr auto kAll = static_cast<std::size_t>(Detector<Mixed>::nLayers);
-      std::array<double, kAll> x{};
-      std::array<double, kAll> rho{};
-      x.fill(bandX2X0);
-      rho.fill(bandXRho);
-      tracking->material() = *bandMaterial<Mixed>(x, {}, {.low = -20., .high = 20.}, rho);
+      tracking->material() = *bandMaterial<Mixed>(bandX2X0, {}, {.low = -20., .high = 20.}, bandXRho);
       mBandX2X0 = bandX2X0;
       mBandXRho = bandXRho;
     }
@@ -785,11 +780,7 @@ BOOST_AUTO_TEST_CASE(ThePredictionMovesWithItsColumn)
   using Barrel = detectors::ToyBarrel8;
   const Geometry<Barrel> geometry = toyGeometry<Barrel>();
   const auto tracking = std::make_unique<TrackingGeometry<Barrel>>(geometry);
-  std::array<double, Barrel::barrelSpecs.size()> x2X0{};
-  std::array<double, Barrel::barrelSpecs.size()> xRho{};
-  x2X0.fill(1e-2);
-  xRho.fill(0.88);
-  tracking->material() = *bandMaterial<Barrel>(x2X0, {}, {.low = -20., .high = 20.}, xRho);
+  tracking->material() = *bandMaterial<Barrel>(1e-2, {}, {.low = -20., .high = 20.}, 0.88);
   Propagator prop;
   BoundTrackState start{};
   start.surface = firstSensorOfLayer<Barrel>(2);
