@@ -362,6 +362,24 @@ struct SensorChain {
     return std::sqrt(arrival2);
   }
 
+  /// \a outgoing scattered on its step (`kickStep`) and on arrival, on the
+  /// sensor \a cross(state, from) finds for the kicked state; nothing where
+  /// the step cannot be made or the kicked state crosses none.
+  template <typename Cross>
+  std::optional<BoundTrackState> scattered(BoundTrackState outgoing, const BoundTrackState& unkicked, Scalar spanX2X0, boost::random::normal_distribution<double>& gauss, boost::random::mt19937& rng, const Cross& cross) const
+  {
+    TrackingSurface from = tracking->planeOf(outgoing);
+    const auto theta0Farther = kickStep(outgoing, from, unkicked, spanX2X0, gauss, rng);
+    if (!theta0Farther) {
+      return std::nullopt;
+    }
+    std::optional<BoundTrackState> arrived = cross(outgoing, from);
+    if (arrived) {
+      scatteringKickKickedTheta(*arrived, *theta0Farther, gauss, rng);
+    }
+    return arrived;
+  }
+
   /// The measurements of truth, exact, each with the variance
   /// \a varianceOf(state) in both directions.
   template <typename VarianceOf>

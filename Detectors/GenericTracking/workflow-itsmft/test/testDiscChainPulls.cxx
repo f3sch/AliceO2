@@ -40,7 +40,6 @@
 
 #include "BandMaterial.h"
 #include "PullStatistics.h"
-#include "ScatteringKick.h"
 #include "UniformMaterial.h"
 
 #include "DetectorsBase/GeometryManager.h"
@@ -56,6 +55,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -112,15 +112,17 @@ struct DiscChain : SensorChain<MFT, DiscChain> {
     }
   }
 
-  [[nodiscard]] SensorID crossed(const BoundTrackState& state, const TrackingSurface& from, std::uint32_t step) const
+  /// The state on the first sensor of \a step's disc the track crosses from
+  /// \a state, on \a from; nothing if it crosses none.
+  [[nodiscard]] std::optional<BoundTrackState> cross(const BoundTrackState& state, const TrackingSurface& from, std::uint32_t step) const
   {
     for (const SensorID id : sensorsOfStep[step]) {
       BoundTrackState probe = state;
       if (propagate(propagator, probe, from, tracking->surface(id), PropagationDirection::kForward).status == PropagationStatus::kOk) {
-        return id;
+        return probe;
       }
     }
-    return kInvalidSensorID;
+    return std::nullopt;
   }
 
   /// truth[0] on the first disc's sensor that a straight line from the
@@ -160,34 +162,16 @@ struct DiscChain : SensorChain<MFT, DiscChain> {
     boost::random::normal_distribution<double> gauss(0., 1.);
     truth.resize(1);
     for (std::uint32_t step = 1; step < setup.layers.size(); ++step) {
-      const auto& from = tracking->surface(truth.back().surface);
-      BoundTrackState outgoing = truth.back();
-      const auto unkicked = crossed(outgoing, from, step);
-      if (unkicked == kInvalidSensorID) {
+      const BoundTrackState outgoing = truth.back();
+      const auto unkicked = cross(outgoing, tracking->planeOf(outgoing), step);
+      if (!unkicked) {
         continue;
       }
-      TrackingSurface left = from;
-      Scalar theta0Farther = 0.F;
-      if (scatter) {
-        BoundTrackState probe = outgoing;
-        (void)propagate(propagator, probe, from, tracking->surface(unkicked), PropagationDirection::kForward);
-        const auto farther = kickStep(outgoing, left, probe, spanX2X0, gauss, rng);
-        if (!farther) {
-          return false;
-        }
-        theta0Farther = *farther;
-      }
-      const auto id = crossed(outgoing, left, step);
-      if (id == kInvalidSensorID) {
+      const auto arrived = scatter ? scattered(outgoing, *unkicked, spanX2X0, gauss, rng, [&](const BoundTrackState& state, const TrackingSurface& from) { return cross(state, from, step); }) : unkicked;
+      if (!arrived) {
         return false;
       }
-      truth.push_back(outgoing);
-      if (propagate(propagator, truth.back(), left, tracking->surface(id), PropagationDirection::kForward).status != PropagationStatus::kOk) {
-        return false;
-      }
-      if (scatter) {
-        test::scatteringKickKickedTheta(truth.back(), theta0Farther, gauss, rng);
-      }
+      truth.push_back(*arrived);
     }
     if (truth.size() < setup.minMeasurements) {
       return false;
