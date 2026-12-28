@@ -12,17 +12,19 @@
 /// \file FollowFixture.h
 /// \brief What the follow's tests run it with on the toys of ToyBarrel8's
 ///        layers (ToyBarrel8Fixture.h): an iteration that follows, the
-///        sensors by place, the layers' rows in time, and fitted tracks of a
-///        fixture's rows.
+///        sensors by place, the layers' rows in time, fitted tracks of a
+///        fixture's rows, and the follow of one.
 
 #ifndef GTRK_TEST_FOLLOWFIXTURE_H_
 #define GTRK_TEST_FOLLOWFIXTURE_H_
 
 #include "GenericTracking/Base/BoundedAllocator.h"
+#include "GenericTracking/Tracking/CpuBackend.h"
 #include "GenericTracking/Tracking/Follow.h"
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/KFTrackFitter.h"
 #include "GenericTracking/Tracking/SensorCells.h"
+#include "GenericTracking/Tracking/SlicePlan.h"
 #include "GenericTracking/Tracking/TrackRefit.h"
 
 #include "BandMaterial.h"
@@ -139,6 +141,43 @@ FollowTracks<Toy> fittedTracks(const FixtureOf<Toy>& fixture, const IterationPar
     view.addedInward[track] = 0U;
   }
   return tracks;
+}
+
+/// Where the inward follow of each of \a tracks starts (`follow::runSequence`).
+template <DetectorLayout Toy>
+std::vector<BoundTrackState> inwardStarts(const FixtureOf<Toy>& fixture, const FollowTracks<Toy>& tracks, const IterationParameters<Toy>& parameters)
+{
+  const auto view = tracks.view();
+  std::vector<BoundTrackState> starts(view.state, view.state + tracks.size());
+  if (parameters.beamConstraint) {
+    const follow::StartAtBeamLine<Toy> start{&parameters, fixture.frame.get(), &trackingGeometry<Toy>(), Propagator{}, view, starts.data(), 0U};
+    for (std::uint32_t track = 0; track < tracks.size(); ++track) {
+      start(track);
+    }
+  }
+  return starts;
+}
+
+/// The first of \a tracks followed (`FollowStage`), inward too with
+/// \a inward; serially, or on \a threads in chunks of \a chunkSize.
+template <DetectorLayout Toy>
+FollowProposal<maxChainLayers<Toy>> followTrack(const FixtureOf<Toy>& fixture, const FollowTracks<Toy>& tracks, const std::vector<std::uint8_t>& used, const IterationParameters<Toy>& parameters, bool inward = true, std::int32_t threads = 0, std::uint32_t chunkSize = 1U)
+{
+  const auto widths = frameBounds(*fixture.frame).widthPS;
+  std::vector<FollowProposal<maxChainLayers<Toy>>> proposals(tracks.size());
+  const auto starts = inwardStarts(fixture, tracks, parameters);
+  const FollowStage<Toy> stage{&parameters, fixture.frame.get(), &trackingGeometry<Toy>(), Propagator{}, tracks.view(), used.data(), widths.data(), toyCells<Toy>().view(), proposals.data(), inward, starts.data(), 0U};
+  if (threads == 0) {
+    for (std::uint32_t track = 0; track < tracks.size(); ++track) {
+      stage(track);
+    }
+  } else {
+    detail::TaskArena cpuArena{threads};
+    CpuStage<TrackletT> cpu{cpuArena};
+    cpu.setMemoryPool(std::make_shared<BoundedMemoryResource>());
+    cpu.forEachElement(tracks.size(), chunkSize, stage);
+  }
+  return proposals.front();
 }
 
 } // namespace o2::gtrk::toybarrel8

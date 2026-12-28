@@ -20,7 +20,6 @@
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Base/Geometry.h"
 #include "GenericTracking/Base/LayerLinks.h"
-#include "GenericTracking/Tracking/CpuBackend.h"
 #include "GenericTracking/Tracking/Follow.h"
 #include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/SensorCells.h"
@@ -51,7 +50,9 @@ namespace
 {
 using toybarrel8::fittedRows;
 using toybarrel8::followParameters;
+using toybarrel8::followTrack;
 using toybarrel8::HeldOccupancy;
+using toybarrel8::inwardStarts;
 using toybarrel8::toyCells;
 
 Scalar phiDifference(Scalar a, Scalar b) { return o2::gpu::CAMath::Abs(o2::math_utils::detail::toPMPi<Scalar>(a - b)); }
@@ -70,41 +71,6 @@ ToyTracks fittedTrack(const toybarrel8::Fixture& fixture, std::uint32_t firstLay
 }
 
 std::array<std::uint32_t, toybarrel8::kLayers> widthBounds(const toybarrel8::Fixture& fixture) { return frameBounds(*fixture.frame).widthPS; }
-
-/// Where the inward follow of each of \a tracks starts (`follow::runSequence`).
-std::vector<BoundTrackState> inwardStarts(const toybarrel8::Fixture& fixture, const ToyTracks& tracks, const IterationParameters<toybarrel8::Det>& parameters)
-{
-  const auto view = tracks.view();
-  std::vector<BoundTrackState> starts(view.state, view.state + tracks.size());
-  if (parameters.beamConstraint) {
-    const follow::StartAtBeamLine<toybarrel8::Det> start{&parameters, fixture.frame.get(), &toybarrel8::trackingGeometry(), Propagator{}, view, starts.data(), 0U};
-    for (std::uint32_t track = 0; track < tracks.size(); ++track) {
-      start(track);
-    }
-  }
-  return starts;
-}
-
-/// Track \a track of \a tracks followed (`FollowStage`), inward too with \a inward; serially, or on \a threads in chunks of
-/// \a chunkSize.
-ToyProposal followTrack(const toybarrel8::Fixture& fixture, const ToyTracks& tracks, const std::vector<std::uint8_t>& used, const IterationParameters<toybarrel8::Det>& parameters, bool inward = true, std::int32_t threads = 0, std::uint32_t chunkSize = 1U)
-{
-  const auto widths = widthBounds(fixture);
-  std::vector<ToyProposal> proposals(tracks.size());
-  const auto starts = inwardStarts(fixture, tracks, parameters);
-  const FollowStage<toybarrel8::Det> stage{&parameters, fixture.frame.get(), &toybarrel8::trackingGeometry(), Propagator{}, tracks.view(), used.data(), widths.data(), toyCells().view(), proposals.data(), inward, starts.data(), 0U};
-  if (threads == 0) {
-    for (std::uint32_t track = 0; track < tracks.size(); ++track) {
-      stage(track);
-    }
-  } else {
-    detail::TaskArena cpuArena{threads};
-    CpuStage<TrackletT> cpu{cpuArena};
-    cpu.setMemoryPool(std::make_shared<BoundedMemoryResource>());
-    cpu.forEachElement(tracks.size(), chunkSize, stage);
-  }
-  return proposals.front();
-}
 
 bool sameProposal(const ToyProposal& a, const ToyProposal& b) { return a.outwardCount == b.outwardCount && a.inwardCount == b.inwardCount && std::ranges::equal(a.outward, b.outward) && std::ranges::equal(a.inward, b.inward); }
 

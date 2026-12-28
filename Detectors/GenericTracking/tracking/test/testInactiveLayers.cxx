@@ -23,7 +23,6 @@
 #include "GenericTracking/Base/ElementaryMath.h"
 #include "GenericTracking/Base/Geometry.h"
 #include "GenericTracking/Tracking/ClusterJudge.h"
-#include "GenericTracking/Tracking/CpuBackend.h"
 #include "GenericTracking/Tracking/Follow.h"
 #include "GenericTracking/Tracking/InactiveRows.h"
 #include "GenericTracking/Tracking/Iteration.h"
@@ -82,11 +81,11 @@ namespace
 {
 using Det = detectors::ToyInactive8;
 using toybarrel8::followParameters;
+using toybarrel8::followTrack;
 using toybarrel8::HeldOccupancy;
 using toybarrel8::Hit;
 using Fixture = toybarrel8::FixtureOf<Det>;
 using Tracks = toybarrel8::FollowTracks<Det>;
-using Proposal = FollowProposal<maxChainLayers<Det>>;
 constexpr std::uint32_t kLayers = 8U;
 
 const TrackingGeometry<Det>& trackingGeometry() { return toybarrel8::trackingGeometry<Det>(); }
@@ -102,16 +101,6 @@ Tracks fittedTrack(const Fixture& fixture, std::initializer_list<std::uint32_t> 
     rows.push_back(fixture.row(layer));
   }
   return toybarrel8::fittedRows(fixture, rows, pool);
-}
-
-Proposal followTrack(const Fixture& fixture, const Tracks& tracks, const std::vector<std::uint8_t>& used, const IterationParameters<Det>& parameters)
-{
-  const auto widths = frameBounds(*fixture.frame).widthPS;
-  std::vector<Proposal> proposals(tracks.size());
-  const auto view = tracks.view();
-  const FollowStage<Det> stage{&parameters, fixture.frame.get(), &trackingGeometry(), Propagator{}, view, used.data(), widths.data(), toybarrel8::toyCells<Det>().view(), proposals.data(), true, view.state, 0U};
-  stage(0U);
-  return proposals.front();
 }
 
 } // namespace
