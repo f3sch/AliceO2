@@ -66,6 +66,10 @@ BOOST_AUTO_TEST_CASE(FrameLengthIsTheRecordsSpacing)
   auto uneven = frames(4, 198, 0, 0U, 0);
   uneven.back().getBCData() += 1;
   BOOST_CHECK_THROW(static_cast<void>(alice::readoutFrames(uneven)), std::runtime_error);
+  // Held to the run's length where there is a spacing.
+  BOOST_CHECK_NO_THROW(alice::checkFrameLength(frames(40, 198, 64, 0U, 0), 198, "layer"));
+  BOOST_CHECK_NO_THROW(alice::checkFrameLength(frames(1, 198, 0, 0U, 0), 198, "layer"));
+  BOOST_CHECK_THROW(alice::checkFrameLength(frames(2, 198, 0, 0U, 0), 891, "layer"), std::runtime_error);
 }
 
 BOOST_AUTO_TEST_CASE(ClustersTakeTheirFrameAsTimeBoxAndOurSensorFrame)
@@ -103,6 +107,9 @@ BOOST_AUTO_TEST_CASE(FramesMustCoverTheClustersInOrder)
   const std::vector<alice::LocalCluster> local(4);
   BOOST_CHECK_THROW(static_cast<void>(alice::toClusters(local, frames(1, 198, 0, 0U, 2), {.lengthBC = 198}, 0U, alice::kActiveCentreX)), std::runtime_error);
   BOOST_CHECK_THROW(static_cast<void>(alice::toClusters(local, frames(3, 198, 0, 0U, 2), {.lengthBC = 198}, 0U, alice::kActiveCentreX)), std::runtime_error);
+  // Clusters without a frame; no clusters need none.
+  BOOST_CHECK_THROW(static_cast<void>(alice::toClusters(local, frames(0, 198, 0, 0U, 0), {.lengthBC = 198}, 0U, alice::kActiveCentreX)), std::runtime_error);
+  BOOST_TEST(alice::toClusters({}, frames(0, 198, 0, 0U, 0), {.lengthBC = 198}, 0U, alice::kActiveCentreX).empty());
   // A frame before the timeframe's first orbit.
   BOOST_CHECK_THROW(static_cast<void>(alice::toClusters(local, frames(2, 198, 0, 0U, 2), {.lengthBC = 198}, 1U, alice::kActiveCentreX)), std::runtime_error);
   BOOST_CHECK_NO_THROW(static_cast<void>(alice::toClusters(local, frames(2, 198, 0, 1U, 2), {.lengthBC = 198}, 1U, alice::kActiveCentreX)));
