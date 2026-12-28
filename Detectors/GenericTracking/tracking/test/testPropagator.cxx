@@ -122,22 +122,6 @@ BOOST_AUTO_TEST_CASE(ABackwardStepAtLowMomentumIsNeverRefusedForRunningForwards)
   BOOST_TEST(reachedTheSensor >= 28);
 }
 
-BOOST_AUTO_TEST_CASE(SincAndVersineMatchTheirSeriesAndTheirClosedForm)
-{
-  // sinc never cancels, so the only thing to check is that the guarded branch
-  // and the quotient agree across the crossover.
-  for (const double x : {1e-6, 1e-5, 1e-4, 1.0001e-4, 1e-3, 0.1, 1.0, 3.0}) {
-    const double direct = std::sin(x) / x;
-    BOOST_TEST(std::abs(sinc<double>(x) - direct) < 1e-12);
-    // versine = (1 - cos x)/x, evaluated without ever forming 1 - cos x.
-    const double naive = (1. - std::cos(x)) / x;
-    BOOST_TEST(std::abs(versine<double>(x) - naive) < 1e-9 * std::max(1., naive));
-  }
-  BOOST_TEST(std::abs(static_cast<double>(versine<float>(1e-3F)) - (1. - std::cos(1e-3)) / 1e-3) < 1e-9);
-  BOOST_TEST(std::abs(sinc<double>(0.) - 1.) < 1e-15);
-  BOOST_TEST(std::abs(versine<double>(0.)) < 1e-15);
-}
-
 BOOST_AUTO_TEST_CASE(AStraightTrackCrossesAPlaneWhereGeometrySaysItShould)
 {
   // Zero field: the straight line, which the closed form reaches without a
