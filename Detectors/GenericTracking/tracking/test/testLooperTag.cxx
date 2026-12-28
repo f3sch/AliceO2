@@ -27,6 +27,7 @@
 #include "GenericTracking/Tracking/TrackingSurface.h"
 
 #include "BandMaterial.h"
+#include "FollowFixture.h"
 #include "GridTestSupport.h"
 #include "SerialReferences.h"
 #include "ToyBarrel8Fixture.h"
@@ -91,29 +92,12 @@ std::vector<std::uint32_t> addPiece(std::vector<Hit>& hits, const OriginHelix& h
   return indices;
 }
 
-IterationParameters<Det> tagParameters() { return iterationParameters<Det>(test::toyIteration(test::toyWindows()), VertexConstraint{}, noMaterial<Det>()); }
-
-/// A track per list of \a fixture's hits, fitted as the iteration's refit
-/// fits them (`refitRows`, without a kink), all of iteration 0.
-Tracks fittedTracks(const Fixture& fixture, const IterationParameters<Det>& parameters, const std::vector<std::vector<std::uint32_t>>& lists, const std::shared_ptr<BoundedMemoryResource>& pool)
+/// \a fixture's rows of \a hits, in their order.
+std::vector<std::uint32_t> rowsOf(const Fixture& fixture, const std::vector<std::uint32_t>& hits)
 {
-  Tracks tracks;
-  tracks.setMemoryResource(pool.get());
-  tracks.resize(static_cast<std::uint32_t>(lists.size()));
-  const auto view = tracks.view();
-  for (std::uint32_t track = 0; track < tracks.size(); ++track) {
-    Rows rows;
-    std::ranges::fill(rows.index, Rows::kNoCluster);
-    std::ranges::transform(lists[track], rows.index, [&](std::uint32_t hit) { return fixture.row(hit); });
-    const auto count = static_cast<std::uint8_t>(lists[track].size());
-    const auto fit = refitRows<ExactScalar>(parameters, *fixture.frame, toybarrel8::trackingGeometry(), Propagator{}, detail::LinkSteps{}, rows.index, count, 0U);
-    BOOST_REQUIRE(fit.status == PropagationStatus::kOk);
-    writeFit(view, track, fit, rows, count, trackTimeBox(fixture.frame->measurements(), rows.index, count));
-    view.iteration[track] = 0U;
-    view.addedOutward[track] = 0U;
-    view.addedInward[track] = 0U;
-  }
-  return tracks;
+  std::vector<std::uint32_t> rows(hits.size());
+  std::ranges::transform(hits, rows.begin(), [&](std::uint32_t hit) { return fixture.row(hit); });
+  return rows;
 }
 
 /// The iteration's tag of \a tracks' last (the new track) against the ones
@@ -232,8 +216,8 @@ BOOST_AUTO_TEST_CASE(TheWayBackOfALooperIsAbsorbed)
   const auto back = addPiece(hits, helix, true);
   const Fixture fixture{hits};
   const auto pool = std::make_shared<BoundedMemoryResource>();
-  const auto parameters = tagParameters();
-  const auto tracks = fittedTracks(fixture, parameters, {out, back}, pool);
+  const auto parameters = toybarrel8::followParameters();
+  const auto tracks = toybarrel8::fittedTracks(fixture, parameters, {rowsOf(fixture, out), rowsOf(fixture, back)}, pool);
 
   const auto removed = removedByTag(parameters, tracks, kVertex, pool);
   BOOST_REQUIRE_EQUAL(removed.size(), 1U);
@@ -251,8 +235,8 @@ BOOST_AUTO_TEST_CASE(TwoPrimariesOnOneCircleThroughTheirVertexStayApart)
   const auto second = addPiece(hits, looperHelix(kPhi0 + kPi<double>, -kSlope, -1.), false);
   const Fixture fixture{hits};
   const auto pool = std::make_shared<BoundedMemoryResource>();
-  const auto parameters = tagParameters();
-  const auto tracks = fittedTracks(fixture, parameters, {first, second}, pool);
+  const auto parameters = toybarrel8::followParameters();
+  const auto tracks = toybarrel8::fittedTracks(fixture, parameters, {rowsOf(fixture, first), rowsOf(fixture, second)}, pool);
 
   BOOST_TEST(removedByTag(parameters, tracks, kVertex, pool).empty());
   const auto removed = removedByTag(parameters, tracks, {}, pool);

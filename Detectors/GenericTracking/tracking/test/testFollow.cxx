@@ -50,15 +50,9 @@ namespace o2::gtrk
 namespace
 {
 using toybarrel8::fittedRows;
+using toybarrel8::followParameters;
 using toybarrel8::HeldOccupancy;
 using toybarrel8::toyCells;
-
-template <DetectorLayout Det>
-IterationParameters<Det> parameters()
-{
-  const auto settings = toybarrel8::iterationSettings();
-  return iterationParameters<Det>(settings, VertexConstraint{}, noMaterial<Det>());
-}
 
 Scalar phiDifference(Scalar a, Scalar b) { return o2::gpu::CAMath::Abs(o2::math_utils::detail::toPMPi<Scalar>(a - b)); }
 
@@ -76,17 +70,6 @@ ToyTracks fittedTrack(const toybarrel8::Fixture& fixture, std::uint32_t firstLay
 }
 
 std::array<std::uint32_t, toybarrel8::kLayers> widthBounds(const toybarrel8::Fixture& fixture) { return frameBounds(*fixture.frame).widthPS; }
-
-/// An iteration that follows, \a holes allowed, the beam constraint with
-/// \a beamLine.
-IterationParameters<toybarrel8::Det> followParameters(std::int32_t holes = 0, bool beamLine = false)
-{
-  auto settings = toybarrel8::iterationSettings();
-  settings.follow = true;
-  settings.followHoles = holes;
-  settings.beamConstraint = beamLine;
-  return iterationParameters<toybarrel8::Det>(settings, VertexConstraint{}, noMaterial<toybarrel8::Det>());
-}
 
 /// Where the inward follow of each of \a tracks starts (`follow::runSequence`).
 std::vector<BoundTrackState> inwardStarts(const toybarrel8::Fixture& fixture, const ToyTracks& tracks, const IterationParameters<toybarrel8::Det>& parameters)
@@ -220,7 +203,7 @@ BOOST_AUTO_TEST_CASE(ToyBarrelPredictionMatchesTheHelixAndTheCrossedSensor)
   const auto hits = sensorHelixHits(kStartPhi, kSlope, kPt);
   BOOST_REQUIRE(hits.size() == kLayers);
   const auto& geometry = trackingGeometry();
-  const auto iteration = parameters<Det>();
+  const auto iteration = followParameters<Det>();
   const Propagator propagator;
   const auto theta = static_cast<Scalar>(std::atan2(1., kSlope));
   const Scalar sinTheta = std::sin(theta);
@@ -249,7 +232,7 @@ BOOST_AUTO_TEST_CASE(BarrelAndDiscPredictionsMatchCrossedSensors)
   // On the heap: its material tables are too large for the stack.
   const auto geometryOwner = std::make_unique<const TrackingGeometry<Mixed>>(detector);
   const TrackingGeometry<Mixed>& geometry = *geometryOwner;
-  const auto iteration = parameters<Mixed>();
+  const auto iteration = followParameters<Mixed>();
   const Propagator propagator;
 
   BoundTrackState barrel;
@@ -283,7 +266,7 @@ BOOST_AUTO_TEST_CASE(PredictionRefusesACrossingPastHalfATurn)
   // On the heap: its material tables are too large for the stack.
   const auto geometryOwner = std::make_unique<const TrackingGeometry<Mixed>>(detector);
   const TrackingGeometry<Mixed>& geometry = *geometryOwner;
-  const auto iteration = parameters<Mixed>();
+  const auto iteration = followParameters<Mixed>();
   const Propagator propagator;
 
   constexpr LayerID kBarrel = 0;

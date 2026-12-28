@@ -11,17 +11,21 @@
 
 /// \file FollowFixture.h
 /// \brief What the follow's tests run it with on the toys of ToyBarrel8's
-///        layers (ToyBarrel8Fixture.h): the sensors by place, the layers'
-///        rows in time, and a fitted track of a fixture's rows.
+///        layers (ToyBarrel8Fixture.h): an iteration that follows, the
+///        sensors by place, the layers' rows in time, and fitted tracks of a
+///        fixture's rows.
 
 #ifndef GTRK_TEST_FOLLOWFIXTURE_H_
 #define GTRK_TEST_FOLLOWFIXTURE_H_
 
 #include "GenericTracking/Base/BoundedAllocator.h"
 #include "GenericTracking/Tracking/Follow.h"
+#include "GenericTracking/Tracking/Iteration.h"
 #include "GenericTracking/Tracking/KFTrackFitter.h"
 #include "GenericTracking/Tracking/SensorCells.h"
+#include "GenericTracking/Tracking/TrackRefit.h"
 
+#include "BandMaterial.h"
 #include "SerialReferences.h"
 #include "ToyBarrel8Fixture.h"
 #include "UniformMaterial.h"
@@ -38,6 +42,18 @@
 
 namespace o2::gtrk::toybarrel8
 {
+
+/// An iteration on \a Toy that follows, \a holes allowed, the beam
+/// constraint with \a beamLine; without material.
+template <DetectorLayout Toy = Det>
+IterationParameters<Toy> followParameters(std::int32_t holes = 0, bool beamLine = false)
+{
+  auto settings = iterationSettings();
+  settings.follow = true;
+  settings.followHoles = holes;
+  settings.beamConstraint = beamLine;
+  return iterationParameters<Toy>(settings, VertexConstraint{}, noMaterial<Toy>());
+}
 
 /// A frame's layers' rows in time for the follow's last-row trim
 /// (`follow::LayerOccupancy`), held.
@@ -92,6 +108,36 @@ FollowTracks<Toy> fittedRows(const FixtureOf<Toy>& fixture, const std::vector<st
   view.iteration[0] = 0U;
   view.addedOutward[0] = 0U;
   view.addedInward[0] = 0U;
+  return tracks;
+}
+
+/// A track per list of \a fixture's rows, innermost first, fitted as the
+/// iteration's refit fits them (`refitRows`, without a kink), all of
+/// iteration 0.
+template <DetectorLayout Toy>
+FollowTracks<Toy> fittedTracks(const FixtureOf<Toy>& fixture, const IterationParameters<Toy>& parameters, const std::vector<std::vector<std::uint32_t>>& lists, const std::shared_ptr<BoundedMemoryResource>& pool)
+{
+  using Rows = ClusterList<maxChainLayers<Toy>>;
+  FollowTracks<Toy> tracks;
+  tracks.setMemoryResource(pool.get());
+  tracks.resize(static_cast<std::uint32_t>(lists.size()));
+  const auto view = tracks.view();
+  for (std::uint32_t track = 0; track < tracks.size(); ++track) {
+    Rows rows;
+    if (lists[track].size() > std::size(rows.index)) {
+      BOOST_ERROR("track " << track << " has more rows than a road holds");
+      return tracks;
+    }
+    std::ranges::fill(rows.index, Rows::kNoCluster);
+    std::ranges::copy(lists[track], rows.index);
+    const auto count = static_cast<std::uint8_t>(lists[track].size());
+    const auto fit = refitRows<ExactScalar>(parameters, *fixture.frame, trackingGeometry<Toy>(), Propagator{}, detail::LinkSteps{}, rows.index, count, 0U);
+    BOOST_REQUIRE(fit.status == PropagationStatus::kOk);
+    writeFit(view, track, fit, rows, count, trackTimeBox(fixture.frame->measurements(), rows.index, count));
+    view.iteration[track] = 0U;
+    view.addedOutward[track] = 0U;
+    view.addedInward[track] = 0U;
+  }
   return tracks;
 }
 

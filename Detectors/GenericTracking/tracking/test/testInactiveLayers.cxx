@@ -81,6 +81,7 @@ inline const bool kToyInactive8Published = publishToy<ToyInactive8>();
 namespace
 {
 using Det = detectors::ToyInactive8;
+using toybarrel8::followParameters;
 using toybarrel8::HeldOccupancy;
 using toybarrel8::Hit;
 using Fixture = toybarrel8::FixtureOf<Det>;
@@ -101,13 +102,6 @@ Tracks fittedTrack(const Fixture& fixture, std::initializer_list<std::uint32_t> 
     rows.push_back(fixture.row(layer));
   }
   return toybarrel8::fittedRows(fixture, rows, pool);
-}
-
-IterationParameters<Det> followParameters()
-{
-  IterationSettings settings{.windows = test::toyWindows(), .vertexSource = VertexSource::kBeamLine};
-  settings.follow = true;
-  return iterationParameters<Det>(settings, VertexConstraint{}, noMaterial<Det>());
 }
 
 Proposal followTrack(const Fixture& fixture, const Tracks& tracks, const std::vector<std::uint8_t>& used, const IterationParameters<Det>& parameters)
@@ -137,7 +131,7 @@ BOOST_AUTO_TEST_CASE(InactiveLayersUseTheIterationsClusterGate)
   const auto pool = std::make_shared<BoundedMemoryResource>();
   const auto tracks = fittedTrack(fixture, {0, 1, 2, 4, 5}, pool);
   const std::vector<std::uint8_t> used(fixture.frame->size(), kFree);
-  auto parameters = followParameters();
+  auto parameters = followParameters<Det>();
 
   const auto accepted = followTrack(fixture, tracks, used, parameters);
   BOOST_REQUIRE_EQUAL(static_cast<std::int32_t>(accepted.outwardCount), 2);
@@ -202,7 +196,7 @@ BOOST_AUTO_TEST_CASE(WithoutTheirRowsTheInactiveLayersCostNothing)
   std::vector<std::uint8_t> used(fixture.frame->size(), kFree);
   used[fixture.row(3)] = kExclusive;
   used[fixture.row(7)] = kExclusive;
-  const auto proposal = followTrack(fixture, tracks, used, followParameters());
+  const auto proposal = followTrack(fixture, tracks, used, followParameters<Det>());
   BOOST_REQUIRE_EQUAL(static_cast<std::int32_t>(proposal.outwardCount), 1);
   BOOST_TEST(proposal.outward[0] == fixture.row(6));
 }
@@ -221,13 +215,13 @@ BOOST_AUTO_TEST_CASE(TheTailReachesTheInactiveLayerPastTheWalksEnd)
   const auto tracks = fittedTrack(fixture, {0, 1, 2, 3, 4, 5}, pool);
   std::vector<std::uint8_t> used(fixture.frame->size(), kFree);
   used[fixture.row(6)] = kExclusive;
-  auto parameters = followParameters();
+  auto parameters = followParameters<Det>();
   parameters.followHoles = 1U;
   const auto proposal = followTrack(fixture, tracks, used, parameters);
   BOOST_REQUIRE_EQUAL(static_cast<std::int32_t>(proposal.outwardCount), 1);
   BOOST_TEST(proposal.outward[0] == fixture.row(7));
   // A hole too many: no tail.
-  BOOST_TEST(followTrack(fixture, tracks, used, followParameters()).outwardCount == 0U);
+  BOOST_TEST(followTrack(fixture, tracks, used, followParameters<Det>()).outwardCount == 0U);
   // Taken too, the tail finds nothing.
   used[fixture.row(7)] = kExclusive;
   BOOST_TEST(followTrack(fixture, tracks, used, parameters).outwardCount == 0U);
@@ -254,7 +248,7 @@ BOOST_AUTO_TEST_CASE(TheTailUsesTheTimeBoxBeforeTheUnconfirmedRow)
   const auto tracks = fittedTrack(fixture, {0, 1, 2, 3}, pool);
   std::vector<std::uint8_t> used(fixture.frame->size(), kFree);
   used[fixture.row(6)] = kExclusive;
-  auto parameters = followParameters();
+  auto parameters = followParameters<Det>();
   parameters.followHoles = 1U;
   const auto proposal = followTrack(fixture, tracks, used, parameters);
   BOOST_REQUIRE_EQUAL(static_cast<std::int32_t>(proposal.outwardCount), 2);
@@ -272,7 +266,7 @@ BOOST_AUTO_TEST_CASE(TheTrackHoldsItsOutwardRowsInPathOrderAndOwnsThem)
   const auto pool = std::make_shared<BoundedMemoryResource>();
   auto tracks = fittedTrack(fixture, {0, 1, 2, 3, 4, 5}, pool);
   std::vector<std::uint8_t> used(fixture.frame->size(), kFree);
-  const auto parameters = followParameters();
+  const auto parameters = followParameters<Det>();
   Follow<Det> follow;
   follow.setMemoryPool(pool);
   const HeldOccupancy<Det> occupancy{*fixture.frame, trackingGeometry()};
@@ -328,7 +322,7 @@ BOOST_AUTO_TEST_CASE(TheJudgeRefusesAnUnlikelyInactiveRow)
   };
   const auto hits = helixHits(0.42, 0.025, 1.8);
   BOOST_REQUIRE(hits.size() == kLayers);
-  const auto parameters = followParameters();
+  const auto parameters = followParameters<Det>();
   const auto pool = std::make_shared<BoundedMemoryResource>();
   ClusterJudge<Det> judge;
   judge.setMemoryPool(pool);
