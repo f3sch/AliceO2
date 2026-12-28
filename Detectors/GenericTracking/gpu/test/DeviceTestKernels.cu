@@ -578,57 +578,32 @@ namespace o2::gtrk
 {
 #ifdef GTRK_BACKEND_HIP
 const DeviceTestEntry* testKernelsHIP()
-{
-  static const DeviceTestEntry entry{
-    .trig = &gpu::hip::runTrig,
-    .runSynthetic = &gpu::hip::runSynthetic,
-    .runSyntheticListed = &gpu::hip::runSyntheticListed,
-    .runFlatSynthetic = &gpu::hip::runFlatSynthetic,
-    .makeToyBarrel8Tracker = &gpu::hip::makeToyBarrel8Tracker,
-    .permutation = &gpu::hip::runPermutation,
-    .pathBounds = &gpu::hip::runPathBounds,
-    .endIndex = &gpu::hip::runEndIndex,
-    .chained = &gpu::hip::runChained,
-    .selectIndices = &gpu::hip::runSelectIndices,
-    .scan32 = &gpu::hip::runScan32,
-    .scan64 = &gpu::hip::runScan64,
-    .sweepChain = &gpu::hip::runSweepChain,
-    .copyColumns = &gpu::hip::runCopyColumns,
-    .gatherChunks = &gpu::hip::runGatherChunks,
-    .trackSelectionGlue = &gpu::hip::runTrackSelectionGlue,
-    .rowPlaces = &gpu::hip::runRowPlaces,
-    .propagation = &gpu::hip::runPropagation,
-    .laneGroups = &gpu::hip::runLaneGroups,
-    .orderedRoadGlue = &gpu::hip::runOrderedRoadGlue,
-  };
-  return &entry;
-}
 #else
 const DeviceTestEntry* testKernelsCUDA()
+#endif
 {
   static const DeviceTestEntry entry{
-    .trig = &gpu::cuda::runTrig,
-    .runSynthetic = &gpu::cuda::runSynthetic,
-    .runSyntheticListed = &gpu::cuda::runSyntheticListed,
-    .runFlatSynthetic = &gpu::cuda::runFlatSynthetic,
-    .makeToyBarrel8Tracker = &gpu::cuda::makeToyBarrel8Tracker,
-    .permutation = &gpu::cuda::runPermutation,
-    .pathBounds = &gpu::cuda::runPathBounds,
-    .endIndex = &gpu::cuda::runEndIndex,
-    .chained = &gpu::cuda::runChained,
-    .selectIndices = &gpu::cuda::runSelectIndices,
-    .scan32 = &gpu::cuda::runScan32,
-    .scan64 = &gpu::cuda::runScan64,
-    .sweepChain = &gpu::cuda::runSweepChain,
-    .copyColumns = &gpu::cuda::runCopyColumns,
-    .gatherChunks = &gpu::cuda::runGatherChunks,
-    .trackSelectionGlue = &gpu::cuda::runTrackSelectionGlue,
-    .rowPlaces = &gpu::cuda::runRowPlaces,
-    .propagation = &gpu::cuda::runPropagation,
-    .laneGroups = &gpu::cuda::runLaneGroups,
-    .orderedRoadGlue = &gpu::cuda::runOrderedRoadGlue,
+    .trig = &gpu::GTRK_BACKEND_NAMESPACE::runTrig,
+    .runSynthetic = &gpu::GTRK_BACKEND_NAMESPACE::runSynthetic,
+    .runSyntheticListed = &gpu::GTRK_BACKEND_NAMESPACE::runSyntheticListed,
+    .runFlatSynthetic = &gpu::GTRK_BACKEND_NAMESPACE::runFlatSynthetic,
+    .makeToyBarrel8Tracker = &gpu::GTRK_BACKEND_NAMESPACE::makeToyBarrel8Tracker,
+    .permutation = &gpu::GTRK_BACKEND_NAMESPACE::runPermutation,
+    .pathBounds = &gpu::GTRK_BACKEND_NAMESPACE::runPathBounds,
+    .endIndex = &gpu::GTRK_BACKEND_NAMESPACE::runEndIndex,
+    .chained = &gpu::GTRK_BACKEND_NAMESPACE::runChained,
+    .selectIndices = &gpu::GTRK_BACKEND_NAMESPACE::runSelectIndices,
+    .scan32 = &gpu::GTRK_BACKEND_NAMESPACE::runScan32,
+    .scan64 = &gpu::GTRK_BACKEND_NAMESPACE::runScan64,
+    .sweepChain = &gpu::GTRK_BACKEND_NAMESPACE::runSweepChain,
+    .copyColumns = &gpu::GTRK_BACKEND_NAMESPACE::runCopyColumns,
+    .gatherChunks = &gpu::GTRK_BACKEND_NAMESPACE::runGatherChunks,
+    .trackSelectionGlue = &gpu::GTRK_BACKEND_NAMESPACE::runTrackSelectionGlue,
+    .rowPlaces = &gpu::GTRK_BACKEND_NAMESPACE::runRowPlaces,
+    .propagation = &gpu::GTRK_BACKEND_NAMESPACE::runPropagation,
+    .laneGroups = &gpu::GTRK_BACKEND_NAMESPACE::runLaneGroups,
+    .orderedRoadGlue = &gpu::GTRK_BACKEND_NAMESPACE::runOrderedRoadGlue,
   };
   return &entry;
 }
-#endif
 } // namespace o2::gtrk
