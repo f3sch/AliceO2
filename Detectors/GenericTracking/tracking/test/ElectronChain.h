@@ -25,8 +25,8 @@
 #include "GridTestSupport.h"
 #include "ScatteringKick.h"
 #include "ToyBarrel8.h"
+#include "TruthPhysics.h"
 
-#include <boost/random/gamma_distribution.hpp>
 #include <boost/random/mersenne_twister.hpp>
 #include <boost/random/normal_distribution.hpp>
 
@@ -34,7 +34,6 @@
 #include <array>
 #include <cmath>
 #include <memory>
-#include <numbers>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -104,15 +103,6 @@ struct ElectronChain {
     return 1. - kept;
   }
 
-  static Scalar fraction(double x2X0, boost::random::mt19937& rng)
-  {
-    if (!(x2X0 > 0.)) {
-      return 1.F;
-    }
-    const boost::random::gamma_distribution<double> gamma(x2X0 / std::numbers::ln2, 1.);
-    return static_cast<Scalar>(std::exp(-gamma(rng)));
-  }
-
   /// A track of \a qOverP through \a bands; false if it does not reach
   /// every layer.
   bool generate(Scalar qOverP, const ChainBands& bands, bool radiate, boost::random::mt19937& rng, bool fromVertex = false)
@@ -136,6 +126,8 @@ struct ElectronChain {
       const Scalar k = (front ? share : 1.F - share) * path;
       return std::pair{bands.x2X0 * k, bands.xRho * k};
     };
+    // The fraction kept after \a x2X0, as the fit's float holds it.
+    const auto kept = [&](Scalar x2X0) { return static_cast<Scalar>(truth::drawRadiationFraction(static_cast<double>(x2X0), rng)); };
     // The ionisation of \a xRho with the straggling the filter takes.
     const auto lose = [&](BoundTrackState& state, Scalar xRho) {
       Scalar lossQOverP = state.qOverP();
@@ -169,7 +161,7 @@ struct ElectronChain {
       }
       scatteringKickKickedTheta(start, highlandTheta0(x, x, propagator.momentum(qOverP), propagator.massGeV, propagator.absCharge), gauss, rng);
       if (radiate) {
-        before[0] = fraction(static_cast<double>(x), rng);
+        before[0] = kept(x);
         start.par[kQOverP] /= static_cast<Scalar>(before[0]);
       }
     }
@@ -206,7 +198,7 @@ struct ElectronChain {
         }
         scatteringKick(state, highlandTheta0(reaching[layer], span, propagator.momentum(state.qOverP()), propagator.massGeV, propagator.absCharge), gauss, rng);
         if (radiate) {
-          before[layer] = fraction(static_cast<double>(reaching[layer]), rng);
+          before[layer] = kept(reaching[layer]);
           state.par[kQOverP] /= static_cast<Scalar>(before[layer]);
         }
       }
@@ -222,7 +214,7 @@ struct ElectronChain {
       if (layer + 1 < kLayers) {
         scatteringKick(state, highlandTheta0(leaving[layer], span, propagator.momentum(state.qOverP()), propagator.massGeV, propagator.absCharge), gauss, rng);
         if (radiate) {
-          after[layer] = fraction(static_cast<double>(leaving[layer]), rng);
+          after[layer] = kept(leaving[layer]);
           state.par[kQOverP] /= static_cast<Scalar>(after[layer]);
         }
         if (!lose(state, leavingRho[layer])) {
