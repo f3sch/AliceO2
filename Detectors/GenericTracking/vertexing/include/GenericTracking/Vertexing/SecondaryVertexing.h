@@ -58,8 +58,8 @@
 
 #include "GenericTracking/Base/Species.h"
 #include "GenericTracking/Tracking/Definitions.h"
-#include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/Parallel.h"
+#include "GenericTracking/Tracking/Propagator.h"
 #include "GenericTracking/Tracking/StageOutput.h"
 #include "GenericTracking/Tracking/TimeFrame.h"
 #include "GenericTracking/Tracking/TrackStore.h"
@@ -1179,16 +1179,15 @@ namespace secondary_vertexing_detail
 {
 
 /// `runSecondaryVertexing` with \a fitter's fits (`HostSecondaryFitter`,
-/// `DeviceSecondaryFitter`).
+/// `DeviceSecondaryFitter`), \a hypotheses the channels'
+/// (`secondaryVertexHypotheses`).
 template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
 [[nodiscard]] SecondaryVertexReport run(const DaughterSource<Det>& daughters, const SecondaryVertexGroups& groups, std::span<const MeasuredPoint> points, std::span<const SecondaryVertexChannel> channels,
-                                        const SecondaryVertexSettings& settings, detail::TaskArena& arena, std::pmr::memory_resource& pool, const Fitter& fitter, Sink& sink)
+                                        std::span<const DecayHypothesis> hypotheses, const SecondaryVertexSettings& settings, detail::TaskArena& arena, std::pmr::memory_resource& pool, const Fitter& fitter, Sink& sink)
 {
   using Clock = std::chrono::steady_clock;
   const auto secondsSince = [](Clock::time_point since) { return std::chrono::duration<double>(Clock::now() - since).count(); };
   constexpr auto kCuts = static_cast<std::size_t>(SecondaryVertexCut::kCount);
-  const auto hypotheses = secondaryVertexHypotheses(channels);
-  const std::span<const DecayHypothesis> all{hypotheses};
   const auto& table = *daughters.table;
   if (daughters.trackTimes.size() + 1U != daughters.trackOffsets.size()) {
     throw std::invalid_argument("secondary vertexing: not one time box per track");
@@ -1594,7 +1593,7 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Fitter>
           decay.entries.push_back(static_cast<std::uint32_t>(composite.ePositive));
           decay.entries.push_back(static_cast<std::uint32_t>(composite.eNegative));
           decay.entries.push_back(static_cast<std::uint32_t>(cascade.eBachelor));
-          startCascade(cascade, decay, all, daughters, nPoints);
+          startCascade(cascade, decay, hypotheses, daughters, nPoints);
           cascade.cut = cascadeCut(cascade, cuts.channels[c]);
           sink.cascadeCut(cascade);
           ++counts.cuts[static_cast<std::size_t>(cascade.cut)];
@@ -1810,7 +1809,7 @@ template <DetectorLayout Det, SecondaryVertexSink Sink>
 {
   const auto hypotheses = secondaryVertexHypotheses(channels);
   const SecondaryFitArrays<Det> arrays(hypotheses, daughters, groups, points, pool);
-  return secondary_vertexing_detail::run(daughters, groups, points, channels, settings, arena, pool, HostSecondaryFitter<Det>{.arrays = &arrays}, sink);
+  return secondary_vertexing_detail::run(daughters, groups, points, channels, hypotheses, settings, arena, pool, HostSecondaryFitter<Det>{.arrays = &arrays}, sink);
 }
 
 /// The same with the fits on \a device (DeviceSecondaryVertexFitter.h; its
@@ -1835,7 +1834,7 @@ template <DetectorLayout Det, SecondaryVertexSink Sink, typename Device>
     throw std::runtime_error("secondary vertexing: the device cannot hold the timeframe's arrays");
   }
   const DeviceSecondaryFitter<Det, Device> fitter{.device = &device, .arrays = &arrays, .variant = channels.empty() ? DecayFitVariant::kFull : channels[0].hypothesis.variant, .room = device.launchRoom(), .total = timing};
-  return secondary_vertexing_detail::run(daughters, groups, points, channels, settings, arena, pool, fitter, sink);
+  return secondary_vertexing_detail::run(daughters, groups, points, channels, hypotheses, settings, arena, pool, fitter, sink);
 }
 
 } // namespace o2::gtrk
