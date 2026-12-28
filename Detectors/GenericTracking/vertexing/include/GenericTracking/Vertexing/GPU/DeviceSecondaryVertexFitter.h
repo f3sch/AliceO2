@@ -38,6 +38,12 @@ namespace o2::gtrk
 /// The alignment of a candidate's workspace in a launch.
 inline constexpr std::size_t kSecondaryFitSliceAlignment = 256U;
 
+/// The bytes a workspace of \a workspace bytes takes in a launch, aligned.
+[[nodiscard]] constexpr std::size_t secondaryFitSlice(std::size_t workspace)
+{
+  return ((workspace + kSecondaryFitSliceAlignment - 1U) / kSecondaryFitSliceAlignment) * kSecondaryFitSliceAlignment;
+}
+
 template <DetectorLayout Det, typename Material>
 class DeviceSecondaryVertexFitter
 {
@@ -74,8 +80,7 @@ class DeviceSecondaryVertexFitter
   /// output.
   [[nodiscard]] static constexpr std::size_t launchBytes(std::size_t workspace)
   {
-    const std::size_t slice = ((workspace + kSecondaryFitSliceAlignment - 1U) / kSecondaryFitSliceAlignment) * kSecondaryFitSliceAlignment;
-    return sizeof(SecondaryFitInput) + sizeof(std::uint64_t) + slice + sizeof(SecondaryFitOutput);
+    return sizeof(SecondaryFitInput) + sizeof(std::uint64_t) + secondaryFitSlice(workspace) + sizeof(SecondaryFitOutput);
   }
   /// The arena's bytes a launch may take, after the timeframe's arrays: the
   /// candidates' `launchBytes` one launch holds.
